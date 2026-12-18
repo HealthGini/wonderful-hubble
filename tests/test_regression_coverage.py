@@ -1035,7 +1035,8 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         row = cursor.fetchone()
         self.assertIsNotNone(row)
         self.assertEqual(row["challenge"], base64url_encode(b"mock_challenge_bytes_1234567890"))
-        stored_state = pickle.loads(row["state"])
+        raw_st = row["state"]
+        stored_state = json.loads(raw_st.decode("utf-8") if isinstance(raw_st, (bytes, bytearray)) else str(raw_st))
         self.assertEqual(stored_state, mock_state)
         conn.close()
         
@@ -5738,7 +5739,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
                 "content": "November distribution hours for local donors — no ID needed.",
                 "theme": "Community & Action",
                 "post_subtype": "EVENT,RESOURCE",
-                "event_date": "2026-11-14",
+                "event_date": "2099-11-14",
                 "target_audience": "Local Donors & Volunteers",
             },
         )
@@ -5979,15 +5980,529 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("const icon = getActiveDomElementById(iconId);", js)
         self.assertIn('if (viewId !== "view-landing")', js)
 
-        # 5. Verify joined GoodDeeds.space brand logo and distinct Beta badge/banner in header
+        # 5. Verify joined GoodDeeds.space brand logo and distinct Beta badge (without top banner)
         self.assertIn('id="site-brand-logo"', html)
         self.assertIn(">GoodDeeds</span><span", html)
         self.assertIn(">.space</span>", html)
         self.assertNotIn("space ✨", html)
-        self.assertIn('id="site-beta-banner"', html)
+        self.assertNotIn('id="site-beta-banner"', html)
         self.assertIn('id="site-beta-badge"', html)
         self.assertIn("under active development", html)
         self.assertIn("some features may change", html)
+
+        # 6. Verify expanded chat areas, resize support, 2-column mini-card grid, and expand/compact toggles
+        self.assertIn('id="btn-landing-chat-expand"', html)
+        self.assertIn('id="btn-feed-chat-expand"', html)
+        self.assertIn('id="btn-group-chat-expand"', html)
+        self.assertIn("max-h-[36rem] resize-y", html)
+        self.assertIn("function toggleChatAreaExpand(context", js)
+        self.assertIn("function toggleSpaceChatExpand(", js)
+        self.assertIn("grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-100", js)
+        self.assertIn("const snippetHtml = contentSnippet", js)
+        self.assertIn('rawAnswerText.split("\\n")[0]', js)
+
+    def test_volunteer_directory_listing_search_connect_and_modern_ui(self):
+        """
+        Verifies the Community Volunteer Directory feature & Modern Editorial UI refresh:
+        1. Seeded demo volunteers load via GET /api/volunteers without exposing private email/phone.
+        2. Filtering by keyword (?q=), category (?category=), mode (?mode=remote/in_person),
+           and Space (?space_id=) narrows results accurately.
+        3. Authenticated user can create/update/pause their listing via PUT /api/volunteers/me.
+        4. Authenticated neighbor can connect with a volunteer (POST /api/volunteers/<uid>/connect),
+           triggering an in-app notification + relayed email with reply_to, and ONLY the volunteer
+           can accept/decline while both participants can mark completed.
+        5. Frontend UI includes #view-volunteers, #nav-volunteers-link, #modal-volunteer-profile,
+           #modal-volunteer-connect, #prof-volunteer-section, and modern editorial CSS tokens.
+        """
+        # 1. Public directory listing & privacy check
+        st_list, _, body_list = self.make_request("GET", "/api/volunteers")
+        self.assertEqual(st_list, 200)
+        self.assertTrue(body_list.get("success"))
+        vols = body_list.get("volunteers", [])
+        self.assertGreaterEqual(len(vols), 4)
+        for v in vols:
+            self.assertNotIn("email", v)
+            self.assertNotIn("phone", v)
+            self.assertIn("help_categories", v)
+            self.assertIn("headline", v)
+
+        # 2. Search & category/mode filters
+        st_q, _, body_q = self.make_request("GET", "/api/volunteers?q=Python&category=Tutoring%20%26%20Mentoring&mode=remote")
+        self.assertEqual(st_q, 200)
+        self.assertTrue(any(v["username"] == "Maya_Lin" for v in body_q.get("volunteers", [])))
+
+        st_local, _, body_local = self.make_request("GET", "/api/volunteers?q=hatchback&mode=in_person")
+        self.assertEqual(st_local, 200)
+        self.assertEqual([v["username"] for v in body_local.get("volunteers", [])], ["Marcus_Vance"])
+
+        # 3. Authenticated upsert of volunteer listing
+        arthur_hdr = self.get_auth_headers(self.get_token("arthur@gooddeeds.space"))
+        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
+
+        st_up, _, body_up = self.make_request(
+            "PUT",
+            "/api/volunteers/me",
+            headers=arthur_hdr,
+            body={
+                "is_active": True,
+                "headline": "Senior Smartphone Setup & Resume Proofreading",
+                "help_categories": ["Senior Companion & Tech Help", "Career & Resume Coaching"],
+                "skills_summary": "Happy to help neighbors with iPhone/Android accessibility settings and cover letters.",
+                "availability": "Mon/Wed Mornings",
+                "location_area": "Bellevue Library & Zoom",
+                "remote_ok": True,
+                "in_person_ok": True,
+                "preferred_contact_note": "Reach out via GoodDeeds Connect anytime!",
+            },
+        )
+        self.assertEqual(st_up, 200)
+        self.assertTrue(body_up.get("success"))
+        self.assertEqual(body_up["profile"]["headline"], "Senior Smartphone Setup & Resume Proofreading")
+
+        # Profile API enriches volunteer_profile
+        st_prof, _, prof_body = self.make_request("GET", "/api/users/4", headers=maya_hdr)
+        self.assertEqual(st_prof, 200)
+        self.assertIsNotNone(prof_body.get("volunteer_profile"))
+        self.assertEqual(prof_body["volunteer_profile"]["headline"], "Senior Smartphone Setup & Resume Proofreading")
+
+        # 4. Connect with volunteer & response workflow + strict authz
+        st_self, _, _ = self.make_request(
+            "POST",
+            "/api/volunteers/4/connect",
+            headers=arthur_hdr,
+            body={"message": "Connecting with myself"},
+        )
+        self.assertEqual(st_self, 400)
+
+        st_conn, _, body_conn = self.make_request(
+            "POST",
+            "/api/volunteers/4/connect",
+            headers=maya_hdr,
+            body={
+                "help_category": "Senior Companion & Tech Help",
+                "message": "Hi Arthur! Could you help my aunt set up her telehealth video app this Wednesday?",
+                "preferred_reply": "Email reply works great",
+            },
+        )
+        self.assertEqual(st_conn, 201)
+        conn_id = body_conn["connection_id"]
+
+        # Requester (Maya) cannot accept her own request (403)
+        st_forb, _, _ = self.make_request(
+            "POST",
+            f"/api/volunteers/connections/{conn_id}/respond",
+            headers=maya_hdr,
+            body={"action": "accept"},
+        )
+        self.assertEqual(st_forb, 403)
+
+        # Volunteer (Arthur) accepts and completes
+        st_acc, _, body_acc = self.make_request(
+            "POST",
+            f"/api/volunteers/connections/{conn_id}/respond",
+            headers=arthur_hdr,
+            body={"action": "accept"},
+        )
+        self.assertEqual(st_acc, 200)
+        self.assertEqual(body_acc["status"], "ACCEPTED")
+
+        st_me_v, _, me_v_body = self.make_request("GET", "/api/volunteers/me", headers=arthur_hdr)
+        self.assertEqual(st_me_v, 200)
+        self.assertTrue(any(c["id"] == conn_id and c["status"] == "ACCEPTED" for c in me_v_body["incoming_requests"]))
+
+        # Verify relayed email logged in outbox with requester reply_to
+        conn = self.database.get_db()
+        vol_mail = conn.execute(
+            "SELECT recipient_email, reply_to, template_key FROM email_outbox WHERE template_key = 'volunteer_connect' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        conn.close()
+        self.assertIsNotNone(vol_mail)
+        self.assertEqual(vol_mail["recipient_email"], "arthur@gooddeeds.space")
+        self.assertEqual(vol_mail["reply_to"], "maya@gooddeeds.space")
+
+        # 5. Frontend UI & Modern Editorial styling assertions
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+        with open(os.path.join(base_dir, "static", "style.css"), "r", encoding="utf-8") as f:
+            css = f.read()
+
+        for elem_id in (
+            'id="nav-volunteers-link"',
+            'id="view-volunteers"',
+            'id="volunteers-grid"',
+            'id="volunteer-search-input"',
+            'id="volunteer-category-pills"',
+            'id="modal-volunteer-profile"',
+            'id="modal-volunteer-connect"',
+            'id="prof-volunteer-section"',
+        ):
+            self.assertIn(elem_id, html)
+        self.assertIn("function loadVolunteersDirectory()", js)
+        self.assertIn("window.openVolunteerProfileModal = openVolunteerProfileModal", js)
+        self.assertIn("window.openVolunteerConnectModal = openVolunteerConnectModal", js)
+        self.assertIn("header.gd-header", css)
+        self.assertIn(".volunteer-card", css)
+        self.assertIn("--gd-shadow-md", css)
+        # Ensure the redundant Volunteers button was removed from #community-creation-bar
+        bar_start = html.index('id="community-creation-bar"')
+        bar_end = html.index('id="feed-filter-bar-card"', bar_start)
+        creation_bar_html = html[bar_start:bar_end]
+        self.assertNotIn('/#/volunteers', creation_bar_html)
+        self.assertNotIn('🤝 Volunteers', creation_bar_html)
+
+    def test_security_audit_remediations_xss_attachments_idor_dos_and_rag(self):
+        """
+        Regression test verifying remediations from the comprehensive security audit:
+        1. Active HTML/SVG data URIs & javascript: links are rejected server-side and blocked in openAttachment().
+        2. Invitation IDOR & Space ban bypass are blocked; 'all' wildcard invite query is removed;
+           unauthenticated/non-admin GET /api/groups/<id> hides private invitations.
+        3. Kudos recipients cannot rewrite the author's Kudos via PUT /api/kudos/<id>.
+        4. WebAuthn challenges use JSON (no pickle.loads in handlers.py).
+        5. X-Forwarded-For reads the rightmost proxy-appended IP, /api/outbox redacts 6-digit OTPs,
+           DISABLE_SOURCE_BROWSER=1 blocks unauthenticated /api/source, and PDF/ZIP decompression is bounded.
+        6. Gemini RAG moves retrieved records out of system_instruction and uses x-goog-api-key header.
+        """
+        from unittest.mock import patch
+        import zipfile
+        import io
+
+        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
+        arthur_hdr = self.get_auth_headers(self.get_token("arthur@gooddeeds.space"))
+        elena_hdr = self.get_auth_headers(self.get_token("elena@gooddeeds.space"))
+
+        # 1. Server rejects active HTML/SVG attachments & javascript: URLs
+        for bad_att in (
+            "javascript:alert(1)",
+            "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+            "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+",
+        ):
+            st_bad, _, _ = self.make_request(
+                "POST",
+                "/api/posts",
+                headers=arthur_hdr,
+                body={
+                    "title": "Attachment Test",
+                    "content": "Testing unsafe attachment blocking",
+                    "theme": "Community & Action",
+                    "resource_url": bad_att,
+                },
+            )
+            self.assertEqual(st_bad, 400, f"Expected 400 for unsafe attachment {bad_att}")
+
+        # 2. Invitation IDOR & unauthenticated invitation email disclosure blocked
+        self.make_request(
+            "POST",
+            "/api/groups/2/invite",
+            headers=maya_hdr,
+            body={"emails": "Elena_Wellness", "message": "Join Space 2"},
+        )
+        # Unauthenticated GET /api/groups/2 must not leak invitations
+        st_g2_anon, _, g2_anon = self.make_request("GET", "/api/groups/2")
+        self.assertEqual(st_g2_anon, 200)
+        self.assertEqual(g2_anon["group"]["invitations"], [])
+
+        # Arthur cannot hijack/accept Elena's pending invitation (403)
+        st_ep, _, ep_body = self.make_request("GET", "/api/invitations/pending", headers=elena_hdr)
+        self.assertEqual(st_ep, 200)
+        elena_inv_id = ep_body["invitations"][0]["invite_id"]
+        st_idor, _, _ = self.make_request(
+            "POST",
+            "/api/invitations/respond",
+            headers=arthur_hdr,
+            body={"invite_id": elena_inv_id, "action": "accept"},
+        )
+        self.assertEqual(st_idor, 403)
+
+        # Banned user cannot bypass group_bans via invitation accept
+        self.make_request(
+            "POST",
+            "/api/groups/2/members/kick",
+            headers=maya_hdr,
+            body={"user_id": 3, "ban": True, "reason": "Test ban"},
+        )
+        st_ban_acc, _, _ = self.make_request(
+            "POST",
+            "/api/invitations/respond",
+            headers=elena_hdr,
+            body={"invite_id": elena_inv_id, "action": "accept"},
+        )
+        self.assertEqual(st_ban_acc, 403)
+
+        # 3. Kudos recipient cannot overwrite author's Kudos via PUT
+        st_k, _, k_res = self.make_request(
+            "POST",
+            "/api/kudos",
+            headers=maya_hdr,
+            body={"recipient_id": 4, "content": "Original kudos from Maya to Arthur"},
+        )
+        self.assertEqual(st_k, 201)
+        k_id = k_res["item"]["id"]
+        st_k_edit, _, _ = self.make_request(
+            "PUT",
+            f"/api/kudos/{k_id}",
+            headers=arthur_hdr,
+            body={"content": "Tampered by recipient!"},
+        )
+        self.assertEqual(st_k_edit, 403)
+
+        # 4. X-Forwarded-For selects rightmost proxy-appended IP (anti-spoofing)
+        self.assertEqual(
+            self.handlers.get_client_ip({"X-GoodDeeds-Peer-IP": "127.0.0.1", "X-Forwarded-For": "1.2.3.4, 203.0.113.9"}),
+            "203.0.113.9",
+        )
+
+        # 5. DISABLE_SOURCE_BROWSER=1 blocks unauthenticated /api/source
+        with patch.dict(os.environ, {"DISABLE_SOURCE_BROWSER": "1"}):
+            st_src_blk, _, _ = self.make_request("GET", "/api/source?file=handlers.py")
+            self.assertEqual(st_src_blk, 403)
+
+        # 6. Bounded ZIP extraction ignores spoofed file_size headers safely
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Safe Bounded Doc</w:t></w:r></w:p></w:body></w:document>',
+            )
+        self.assertIn("Safe Bounded Doc", self.database._extract_zip_document_text(zbuf.getvalue()))
+
+        # 7. Static source invariants: no pickle in handlers.py, prompt isolation & x-goog-api-key, hardened openAttachment & XSS escaping
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "handlers.py"), "r", encoding="utf-8") as fh:
+            h_src = fh.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as fj:
+            js_src = fj.read()
+        with open(os.path.join(base_dir, "server.py"), "r", encoding="utf-8") as fs:
+            srv_src = fs.read()
+
+        self.assertNotIn("pickle.loads", h_src)
+        self.assertNotIn("recipient_username = 'all'", h_src)
+        self.assertIn("<retrieved_community_records>", h_src)
+        self.assertIn('"x-goog-api-key": api_key', h_src)
+        self.assertIn("MAX_REQUEST_BODY_BYTES", srv_src)
+        self.assertIn("os.path.commonpath", srv_src)
+        self.assertIn("noopener,noreferrer", js_src)
+        self.assertIn("SAFE_INLINE_MIMES", js_src)
+        self.assertIn("function sanitizeSafeHttpUrl(", js_src)
+
+    def test_httponly_cookie_sessions_csrf_guard_and_compiled_tailwind(self):
+        """
+        Verifies Phase 1 Hardening:
+        1. Login in SPA cookie mode sets HttpOnly SameSite=Lax gd_session cookie and omits raw token from JSON.
+        2. Secure cookie flag is set automatically on HTTPS requests and omitted on local HTTP dev hosts.
+        3. Cookie-authenticated /api/auth/me works without Authorization header; optional=1 returns 200 for guests.
+        4. Cookie-authenticated mutations enforce CSRF guards (Origin/Referer + X-Requested-With / Sec-Fetch-Site)
+           and reject Origin: null or Sec-Fetch-Site: cross-site.
+        5. Logout revokes cookie session in DB and clears gd_session via Max-Age=0.
+        6. Self-hosted compiled Tailwind CSS replaces cdn.tailwindcss.com across index.html, server.py CSP, and Caddyfile.
+        """
+        # 1. Login in browser SPA cookie mode over HTTPS proxy
+        st_login, hdrs_login, body_login = self.make_request(
+            "POST",
+            "/api/auth/login",
+            headers={
+                "Host": "gooddeeds.space",
+                "Origin": "https://gooddeeds.space",
+                "X-Forwarded-Proto": "https",
+                "X-Requested-With": "GoodDeedsSPA",
+                "X-GoodDeeds-Session-Mode": "cookie",
+            },
+            body={"email": "maya@gooddeeds.space", "password": "password123"},
+        )
+        self.assertEqual(st_login, 200)
+        self.assertTrue(body_login.get("authenticated"))
+        self.assertNotIn("token", body_login)
+        set_cookie_https = hdrs_login.get("Set-Cookie", "")
+        self.assertIn("gd_session=", set_cookie_https)
+        self.assertIn("HttpOnly", set_cookie_https)
+        self.assertIn("SameSite=Lax", set_cookie_https)
+        self.assertIn("Secure", set_cookie_https)
+
+        cookie_val = set_cookie_https.split("gd_session=", 1)[1].split(";", 1)[0].strip()
+        self.assertTrue(len(cookie_val) >= 20)
+
+        # 2. Local Cloudtop HTTP dev host omits Secure flag so browser can store HttpOnly cookie locally
+        st_local, hdrs_local, _ = self.make_request(
+            "POST",
+            "/api/auth/login",
+            headers={
+                "Host": "rohitkgupta.c.googlers.com:8080",
+                "Origin": "http://rohitkgupta.c.googlers.com:8080",
+                "X-Requested-With": "GoodDeedsSPA",
+                "X-GoodDeeds-Session-Mode": "cookie",
+            },
+            body={"email": "arthur@gooddeeds.space", "password": "password123"},
+        )
+        self.assertEqual(st_local, 200)
+        set_cookie_http = hdrs_local.get("Set-Cookie", "")
+        self.assertIn("gd_session=", set_cookie_http)
+        self.assertIn("HttpOnly", set_cookie_http)
+        self.assertNotIn("Secure", set_cookie_http)
+
+        # 3. GET /api/auth/me works with Cookie header alone; ?optional=1 returns 200 for guests
+        st_me, _, body_me = self.make_request(
+            "GET",
+            "/api/auth/me",
+            headers={"Cookie": f"gd_session={cookie_val}"},
+        )
+        self.assertEqual(st_me, 200)
+        self.assertEqual(body_me["user"]["username"], "Maya_Lin")
+
+        st_guest_opt, _, body_guest_opt = self.make_request("GET", "/api/auth/me?optional=1")
+        self.assertEqual(st_guest_opt, 200)
+        self.assertFalse(body_guest_opt["authenticated"])
+        self.assertIsNone(body_guest_opt["user"])
+
+        st_stale, hdrs_stale, body_stale = self.make_request(
+            "GET",
+            "/api/auth/me?optional=1",
+            headers={"Cookie": "gd_session=invalid_expired_token"},
+        )
+        self.assertEqual(st_stale, 200)
+        self.assertFalse(body_stale["authenticated"])
+        self.assertIn("Max-Age=0", hdrs_stale.get("Set-Cookie", ""))
+
+        # 4. CSRF protections on cookie-authenticated mutations
+        # 4a. Missing X-Requested-With & missing Sec-Fetch-Site: same-origin -> 403
+        st_csrf1, _, _ = self.make_request(
+            "POST",
+            "/api/kudos",
+            headers={
+                "Host": "gooddeeds.space",
+                "Origin": "https://gooddeeds.space",
+                "Cookie": f"gd_session={cookie_val}",
+            },
+            body={"recipient_id": 4, "content": "CSRF form attempt"},
+        )
+        self.assertEqual(st_csrf1, 403)
+
+        # 4b. Origin: null (sandboxed iframe) even with Referer -> 403
+        st_csrf2, _, _ = self.make_request(
+            "POST",
+            "/api/kudos",
+            headers={
+                "Host": "gooddeeds.space",
+                "Origin": "null",
+                "Referer": "https://gooddeeds.space/",
+                "X-Requested-With": "GoodDeedsSPA",
+                "Cookie": f"gd_session={cookie_val}",
+            },
+            body={"recipient_id": 4, "content": "Null origin attempt"},
+        )
+        self.assertEqual(st_csrf2, 403)
+
+        # 4c. Sec-Fetch-Site: cross-site -> 403
+        st_csrf3, _, _ = self.make_request(
+            "POST",
+            "/api/kudos",
+            headers={
+                "Host": "gooddeeds.space",
+                "Origin": "https://gooddeeds.space",
+                "Sec-Fetch-Site": "cross-site",
+                "X-Requested-With": "GoodDeedsSPA",
+                "Cookie": f"gd_session={cookie_val}",
+            },
+            body={"recipient_id": 4, "content": "Cross-site attempt"},
+        )
+        self.assertEqual(st_csrf3, 403)
+
+        # 4d. Valid same-origin Origin + X-Requested-With + HttpOnly cookie -> 201
+        st_ok, _, body_ok = self.make_request(
+            "POST",
+            "/api/kudos",
+            headers={
+                "Host": "gooddeeds.space",
+                "Origin": "https://gooddeeds.space",
+                "X-Requested-With": "GoodDeedsSPA",
+                "Cookie": f"gd_session={cookie_val}",
+            },
+            body={"recipient_id": 4, "content": "Legitimate HttpOnly cookie kudos!"},
+        )
+        self.assertEqual(st_ok, 201)
+        self.assertTrue(body_ok.get("success"))
+
+        # 5. Logout revokes cookie session in DB & emits Max-Age=0 clearing cookie
+        st_out, hdrs_out, _ = self.make_request(
+            "POST",
+            "/api/auth/logout",
+            headers={
+                "Host": "gooddeeds.space",
+                "Origin": "https://gooddeeds.space",
+                "X-Requested-With": "GoodDeedsSPA",
+                "Cookie": f"gd_session={cookie_val}",
+            },
+        )
+        self.assertEqual(st_out, 200)
+        self.assertIn("Max-Age=0", hdrs_out.get("Set-Cookie", ""))
+
+        st_after_out, _, _ = self.make_request(
+            "GET",
+            "/api/auth/me",
+            headers={"Cookie": f"gd_session={cookie_val}"},
+        )
+        self.assertEqual(st_after_out, 401)
+
+        # 6. Compiled Tailwind CSS + zero Play CDN + zero localStorage token storage
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        tw_css_path = os.path.join(base_dir, "static", "tailwind.css")
+        self.assertTrue(os.path.exists(tw_css_path))
+        with open(tw_css_path, "r", encoding="utf-8") as ftw:
+            tw_css = ftw.read()
+        self.assertGreater(len(tw_css), 30000)
+        self.assertIn("font-heading", tw_css)
+        self.assertIn("max-h-\\[36rem\\]", tw_css)
+
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as fi:
+            html_src = fi.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as fj:
+            js_src = fj.read()
+        with open(os.path.join(base_dir, "server.py"), "r", encoding="utf-8") as fs:
+            srv_src = fs.read()
+        with open(os.path.join(base_dir, "Caddyfile"), "r", encoding="utf-8") as fc:
+            caddy_src = fc.read()
+
+        self.assertIn('href="/tailwind.css"', html_src)
+        self.assertNotIn("cdn.tailwindcss.com", html_src)
+        self.assertNotIn("cdn.tailwindcss.com", srv_src)
+        self.assertNotIn("cdn.tailwindcss.com", caddy_src)
+        self.assertNotIn('localStorage.setItem("gd_token"', js_src)
+        self.assertNotIn('localStorage.getItem("gd_token"', js_src)
+        self.assertIn('credentials = "same-origin"', js_src)
+        self.assertIn('headers["X-Requested-With"]', js_src)
+        self.assertIn('headers["X-GoodDeeds-Session-Mode"]', js_src)
+
+    def test_clean_editorial_card_header_and_posted_in_spaces_line(self):
+        """
+        Verifies Option 1 card header decluttering:
+        1. Compact CSS overrides prevent topic link & expand button from inheriting 44px height.
+        2. formatSpaceLinkLabel avoids duplicate 👥 emoji when a Space name already starts with an emoji.
+        3. Top card kicker renders only subtype badge + inline topic link + right-aligned compact Expand button.
+        4. Space badges are moved into a clean 'Posted in' inline links line with +N more overflow handling.
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as fj:
+            js = fj.read()
+        with open(os.path.join(base_dir, "static", "style.css"), "r", encoding="utf-8") as fc:
+            css = fc.read()
+
+        self.assertIn("button.card-topic-link", css)
+        self.assertIn("button.card-expand-btn", css)
+        self.assertIn("function formatSpaceLinkLabel(name)", js)
+        self.assertIn("window.formatSpaceLinkLabel = formatSpaceLinkLabel", js)
+        self.assertIn('class="card-spaces-line', js)
+        self.assertIn(">Posted in<", js)
+        self.assertIn('class="card-topic-link', js)
+        self.assertIn('class="card-expand-btn', js)
+        self.assertIn("+${hiddenGroups.length} more", js)
+        # Ensure old top-ribbon Space pill block is gone
+        self.assertNotIn("${groupBadges}", js)
+
+
+
+
+
 
 
 

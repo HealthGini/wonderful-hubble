@@ -32,6 +32,11 @@ def get_db():
     if db_dir:
         os.makedirs(db_dir, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
+    try:
+        if os.path.exists(DB_PATH):
+            os.chmod(DB_PATH, 0o600)
+    except OSError:
+        pass
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
@@ -41,20 +46,30 @@ def get_db():
 
 def hash_password(password: str) -> str:
     """
-    Hashes a plain text password using PBKDF2-HMAC-SHA256 with a random 16-byte salt
-    and 100,000 iterations.
-    
-    Args:
-        password: The plain text password to hash.
-        
-    Returns:
-        str: Formatted string 'pbkdf2_sha256$100000$<salt_hex>$<hash_hex>'
+    Hashes a plain text password using PBKDF2-HMAC-SHA256 with a random 16-byte salt.
+    Uses PBKDF2_ITERATIONS env var (defaults to 100,000 in local dev/tests; set to 600,000 in production).
     """
-    iterations = 100000
+    try:
+        iterations = max(100000, int(os.environ.get("PBKDF2_ITERATIONS", "100000")))
+    except ValueError:
+        iterations = 100000
     salt_bytes = os.urandom(16)
     salt_hex = salt_bytes.hex()
     derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, iterations)
     return f"pbkdf2_sha256${iterations}${salt_hex}${derived.hex()}"
+
+VOLUNTEER_HELP_CATEGORIES = [
+    "Tutoring & Mentoring",
+    "Senior Companion & Tech Help",
+    "Food & Supply Delivery",
+    "Mental Health & Peer Support",
+    "Career & Resume Coaching",
+    "Home & Yard Assistance",
+    "Translation & Navigation",
+    "Event & Cleanup Crew",
+    "Legal / Financial Guidance",
+    "Other",
+]
 
 DEMO_PERSONA_EMAILS = (
     "maya@gooddeeds.space",
@@ -395,7 +410,12 @@ def _extract_pdf_text_stdlib(pdf_bytes: bytes) -> str:
         return ""
 
     decoded_streams = []
+    max_pdf_stream_bytes = 2 * 1024 * 1024
+    max_pdf_total_bytes = 8 * 1024 * 1024
+    total_pdf_bytes = 0
     for m in re.finditer(rb"stream(?:\r\n|\n)", pdf_bytes):
+        if total_pdf_bytes >= max_pdf_total_bytes:
+            break
         dict_window = pdf_bytes[max(0, m.start() - 320) : m.start()]
         start = m.end()
         end = -1
@@ -411,13 +431,22 @@ def _extract_pdf_text_stdlib(pdf_bytes: bytes) -> str:
             continue
         raw_stream = pdf_bytes[start:end].rstrip(b"\r\n")
         dec = None
+        remaining_budget = min(max_pdf_stream_bytes, max_pdf_total_bytes - total_pdf_bytes)
+        if remaining_budget <= 0:
+            break
         for wb in (zlib.MAX_WBITS, -zlib.MAX_WBITS, 16 + zlib.MAX_WBITS):
             try:
-                dec = zlib.decompress(raw_stream, wb)
+                decomp = zlib.decompressobj(wb)
+                chunk = decomp.decompress(raw_stream, remaining_budget + 1)
+                if len(chunk) > remaining_budget:
+                    chunk = chunk[:remaining_budget]
+                dec = chunk
                 break
             except Exception:
                 pass
-        decoded_streams.append((dict_window, dec if dec is not None else raw_stream))
+        chosen_bytes = dec if dec is not None else raw_stream[:remaining_budget]
+        total_pdf_bytes += len(chosen_bytes)
+        decoded_streams.append((dict_window, chosen_bytes))
 
     cmap = {}
     all_stream_texts = []
@@ -631,12 +660,28 @@ def _extract_pptx_xml_text(xml_bytes: bytes) -> str:
     return "\n".join(paragraphs)
 
 
+def _read_zip_member_bounded(zf: zipfile.ZipFile, member_name: str, max_bytes: int) -> bytes:
+    """Streams at most max_bytes from a ZIP member, ignoring spoofed header file_size."""
+    if max_bytes <= 0:
+        return b""
+    try:
+        with zf.open(member_name, "r") as fh:
+            data = fh.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            return b""
+        return data
+    except Exception:
+        return b""
+
+
 def _extract_xlsx_text(zf: zipfile.ZipFile, names_set: set) -> str:
     shared_strings = []
+    total_read = 0
     if "xl/sharedStrings.xml" in names_set:
         try:
-            ss_bytes = zf.read("xl/sharedStrings.xml")
-            if len(ss_bytes) <= MAX_ZIP_EXTRACT_BYTES:
+            ss_bytes = _read_zip_member_bounded(zf, "xl/sharedStrings.xml", MAX_ZIP_EXTRACT_BYTES)
+            if ss_bytes:
+                total_read += len(ss_bytes)
                 ss_root = ET.fromstring(ss_bytes)
                 for si in ss_root:
                     if _local_xml_tag(si.tag) == "si":
@@ -649,14 +694,16 @@ def _extract_xlsx_text(zf: zipfile.ZipFile, names_set: set) -> str:
         n for n in names_set if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
     )
     rows_out = []
-    total_read = 0
     for sname in sheet_names:
         try:
-            info = zf.getinfo(sname)
-            if total_read + info.file_size > MAX_ZIP_EXTRACT_BYTES:
+            remaining = MAX_ZIP_EXTRACT_BYTES - total_read
+            if remaining <= 0:
                 break
-            total_read += info.file_size
-            s_root = ET.fromstring(zf.read(sname))
+            sheet_bytes = _read_zip_member_bounded(zf, sname, remaining)
+            if not sheet_bytes:
+                continue
+            total_read += len(sheet_bytes)
+            s_root = ET.fromstring(sheet_bytes)
             for row_el in s_root.iter():
                 if _local_xml_tag(row_el.tag) != "row":
                     continue
@@ -692,11 +739,14 @@ def _extract_xlsx_text(zf: zipfile.ZipFile, names_set: set) -> str:
     return "\n".join(rows_out)
 
 
-def _extract_zip_document_text(zip_bytes: bytes, filename: str = "", mime_type: str = "") -> str:
+def _extract_zip_document_text(zip_bytes: bytes, filename: str = "", mime_type: str = "", _depth: int = 0) -> str:
     """
     Extracts searchable text from ZIP-packaged Office & OpenDocument files
     (.docx, .xlsx, .pptx, .odt, .ods, .odp) as well as plain .zip archives of documents.
+    Enforces strict streaming byte budgets and depth limits to defend against ZIP bombs.
     """
+    if _depth > 1:
+        return ""
     try:
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
             names = zf.namelist()
@@ -712,12 +762,15 @@ def _extract_zip_document_text(zip_bytes: bytes, filename: str = "", mime_type: 
                 )
                 total = 0
                 for part in docx_parts:
-                    info = zf.getinfo(part)
-                    if total + info.file_size > MAX_ZIP_EXTRACT_BYTES:
+                    remaining = MAX_ZIP_EXTRACT_BYTES - total
+                    if remaining <= 0:
                         break
-                    total += info.file_size
+                    part_bytes = _read_zip_member_bounded(zf, part, remaining)
+                    if not part_bytes:
+                        continue
+                    total += len(part_bytes)
                     try:
-                        txt = _extract_docx_xml_text(zf.read(part))
+                        txt = _extract_docx_xml_text(part_bytes)
                         if txt:
                             chunks.append(txt)
                     except Exception:
@@ -736,12 +789,15 @@ def _extract_zip_document_text(zip_bytes: bytes, filename: str = "", mime_type: 
                 )
                 total = 0
                 for part in slide_parts:
-                    info = zf.getinfo(part)
-                    if total + info.file_size > MAX_ZIP_EXTRACT_BYTES:
+                    remaining = MAX_ZIP_EXTRACT_BYTES - total
+                    if remaining <= 0:
                         break
-                    total += info.file_size
+                    part_bytes = _read_zip_member_bounded(zf, part, remaining)
+                    if not part_bytes:
+                        continue
+                    total += len(part_bytes)
                     try:
-                        txt = _extract_pptx_xml_text(zf.read(part))
+                        txt = _extract_pptx_xml_text(part_bytes)
                         if txt:
                             chunks.append(txt)
                     except Exception:
@@ -750,9 +806,9 @@ def _extract_zip_document_text(zip_bytes: bytes, filename: str = "", mime_type: 
 
             # 4. OpenDocument (.odt, .ods, .odp)
             if "content.xml" in names_set:
-                info = zf.getinfo("content.xml")
-                if info.file_size <= MAX_ZIP_EXTRACT_BYTES:
-                    root = ET.fromstring(zf.read("content.xml"))
+                content_bytes = _read_zip_member_bounded(zf, "content.xml", MAX_ZIP_EXTRACT_BYTES)
+                if content_bytes:
+                    root = ET.fromstring(content_bytes)
                     odt_blocks = []
                     for elem in root.iter():
                         if _local_xml_tag(elem.tag) in ("p", "h"):
@@ -763,18 +819,26 @@ def _extract_zip_document_text(zip_bytes: bytes, filename: str = "", mime_type: 
                         return _sanitize_extracted_text("\n".join(odt_blocks))
                     return _sanitize_extracted_text(" ".join(root.itertext()))
 
-            # 5. Plain .zip archive containing readable documents/text files
+            # 5. Plain .zip archive containing readable documents/text files (no recursive nested ZIPs)
+            if _depth >= 1:
+                return ""
             total = 0
             for member in names[:15]:
                 if member.endswith("/"):
                     continue
                 low_m = member.lower()
                 if low_m.endswith((".txt", ".md", ".csv", ".tsv", ".json", ".html", ".htm", ".rtf", ".pdf", ".docx", ".xlsx", ".pptx", ".odt")):
-                    info = zf.getinfo(member)
-                    if total + info.file_size > MAX_ZIP_EXTRACT_BYTES:
+                    remaining = MAX_ZIP_EXTRACT_BYTES - total
+                    if remaining <= 0:
                         break
-                    total += info.file_size
-                    sub_txt = _extract_text_from_bytes(zf.read(member), filename=member)
+                    member_bytes = _read_zip_member_bounded(zf, member, remaining)
+                    if not member_bytes:
+                        continue
+                    total += len(member_bytes)
+                    if member_bytes.startswith(b"PK\x03\x04"):
+                        sub_txt = _extract_zip_document_text(member_bytes, filename=member, _depth=_depth + 1)
+                    else:
+                        sub_txt = _extract_text_from_bytes(member_bytes, filename=member)
                     if sub_txt:
                         chunks.append(sub_txt)
             return _sanitize_extracted_text("\n".join(chunks))
@@ -977,66 +1041,123 @@ def _extract_text_from_bytes(data_bytes: bytes, mime_type: str = "", filename: s
     return _sanitize_extracted_text(decoded)
 
 
-class _SafePublicRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _is_safe_public_doc_url(newurl, check_extension=False):
-            return None
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+_NAT64_NET = ipaddress.ip_network("64:ff9b::/96")
+MAX_REMOTE_URLS_PER_ITEM = 3
 
 
-def _is_safe_public_doc_url(url: str, check_extension: bool = True) -> bool:
+def _resolve_safe_public_ip(url: str, check_extension: bool = True):
+    """
+    Validates that a URL points strictly to a public global IP on port 80/443
+    (excluding localhost, private/link-local/reserved ranges, and NAT64 prefixes).
+    Returns (parsed, resolved_ip_str, port) or None if unsafe.
+    """
     try:
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("http", "https"):
-            return False
+            return None
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if port not in (80, 443):
+            return None
         host = (parsed.hostname or "").strip().lower()
         if not host or host in ("localhost", "example.com", "example.org", "example.net"):
-            return False
+            return None
         if host.endswith((".localhost", ".local", ".internal", ".test", ".invalid", ".example.com", ".example.org")):
-            return False
+            return None
         if check_extension:
             path_l = (parsed.path or "").lower()
             if not path_l.endswith((".pdf", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".rtf", ".txt", ".csv", ".tsv", ".md")):
-                return False
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+                return None
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
         if not infos:
-            return False
+            return None
+        chosen_ip = None
         for info in infos:
-            ip_obj = ipaddress.ip_address(info[4][0])
+            ip_str = info[4][0]
+            ip_obj = ipaddress.ip_address(ip_str)
             if not ip_obj.is_global:
-                return False
-        return True
+                return None
+            if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj in _NAT64_NET:
+                return None
+            if chosen_ip is None:
+                chosen_ip = ip_str
+        if not chosen_ip:
+            return None
+        return (parsed, chosen_ip, port)
     except Exception:
-        return False
+        return None
+
+
+def _is_safe_public_doc_url(url: str, check_extension: bool = True) -> bool:
+    return _resolve_safe_public_ip(url, check_extension=check_extension) is not None
 
 
 def _fetch_remote_document_text(url: str) -> str:
+    """
+    SSRF-hardened remote document fetcher that connects directly to the validated
+    pinned IP address (eliminating DNS rebinding TOCTOU) with TLS SNI preserved
+    and at most 2 validated redirect hops.
+    """
     if os.environ.get("GOODDEEDS_DISABLE_REMOTE_DOC_FETCH") == "1":
         return ""
-    if not _is_safe_public_doc_url(url, check_extension=True):
-        return ""
-    try:
-        opener = urllib.request.build_opener(_SafePublicRedirectHandler)
-        req = urllib.request.Request(
-            url,
-            headers={"User-Agent": "GoodDeedsSpace-DocIndexer/1.0"},
-            method="GET",
-        )
-        with opener.open(req, timeout=3.5) as resp:
-            ctype = resp.headers.get("Content-Type", "") or ""
+    import http.client
+    import ssl as _ssl
+
+    current_url = url
+    for hop in range(3):
+        resolved = _resolve_safe_public_ip(current_url, check_extension=(hop == 0))
+        if not resolved:
+            return ""
+        parsed, pinned_ip, port = resolved
+        hostname = parsed.hostname
+        target_path = parsed.path or "/"
+        if parsed.query:
+            target_path = f"{target_path}?{parsed.query}"
+        conn = None
+        try:
+            if parsed.scheme == "https":
+                ctx = _ssl.create_default_context()
+                raw_sock = socket.create_connection((pinned_ip, port), timeout=3.5)
+                tls_sock = ctx.wrap_socket(raw_sock, server_hostname=hostname)
+                conn = http.client.HTTPSConnection(hostname, port=port, timeout=3.5, context=ctx)
+                conn.sock = tls_sock
+            else:
+                conn = http.client.HTTPConnection(pinned_ip, port=port, timeout=3.5)
+            host_header = hostname if port in (80, 443) else f"{hostname}:{port}"
+            conn.request(
+                "GET",
+                target_path,
+                headers={"Host": host_header, "User-Agent": "GoodDeedsSpace-DocIndexer/1.0"},
+            )
+            resp = conn.getresponse()
+            if resp.status in (301, 302, 303, 307, 308):
+                loc = resp.getheader("Location") or ""
+                if not loc:
+                    return ""
+                current_url = urllib.parse.urljoin(current_url, loc)
+                continue
+            if resp.status != 200:
+                return ""
+            ctype = resp.getheader("Content-Type") or ""
             raw = resp.read(MAX_REMOTE_DOC_BYTES + 1)
             if len(raw) > MAX_REMOTE_DOC_BYTES:
                 return ""
-            fn = urllib.parse.urlparse(url).path.rsplit("/", 1)[-1]
+            fn = parsed.path.rsplit("/", 1)[-1]
             return _extract_text_from_bytes(raw, mime_type=ctype, filename=fn)
-    except Exception:
-        return ""
+        except Exception:
+            return ""
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    return ""
 
 
 def extract_resource_text(resource_url, allow_remote_fetch: bool = False) -> str:
     """
     Extracts searchable text content from attached documents and resource URLs:
-    - JSON arrays/objects of attachments or URLs
+    - JSON arrays/objects of attachments or URLs (remote fetching capped at MAX_REMOTE_URLS_PER_ITEM)
     - Base64 Data URIs (.pdf, .docx, .xlsx, .pptx, .odt, .rtf, .html, .csv, .txt, .md, .json)
     - Decoded attachment filenames (;name=...) and URL path tokens
     - Optional SSRF-guarded remote public document URLs when allow_remote_fetch=True
@@ -1046,10 +1167,17 @@ def extract_resource_text(resource_url, allow_remote_fetch: bool = False) -> str
         return ""
 
     if isinstance(resource_url, (list, tuple)):
-        sub_texts = [extract_resource_text(item, allow_remote_fetch=allow_remote_fetch) for item in resource_url]
+        sub_texts = []
+        remote_budget = MAX_REMOTE_URLS_PER_ITEM
+        for item in resource_url:
+            item_s = str(item or "").strip()
+            allow_this = allow_remote_fetch and remote_budget > 0
+            if allow_this and item_s.lower().startswith(("http://", "https://")):
+                remote_budget -= 1
+            sub_texts.append(extract_resource_text(item, allow_remote_fetch=allow_this))
         return " ".join([t for t in sub_texts if t]).strip()
     if isinstance(resource_url, dict):
-        sub_texts = [extract_resource_text(v, allow_remote_fetch=allow_remote_fetch) for v in resource_url.values()]
+        sub_texts = [extract_resource_text(v, allow_remote_fetch=False) for v in resource_url.values()]
         return " ".join([t for t in sub_texts if t]).strip()
     if not isinstance(resource_url, str):
         return str(resource_url)
@@ -1542,9 +1670,51 @@ def init_db():
     )
     """)
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS volunteer_profiles (
+        user_id INTEGER PRIMARY KEY,
+        is_active INTEGER DEFAULT 1,
+        headline TEXT DEFAULT '',
+        help_categories TEXT DEFAULT '[]',
+        skills_summary TEXT DEFAULT '',
+        availability TEXT DEFAULT '',
+        location_area TEXT DEFAULT '',
+        remote_ok INTEGER DEFAULT 1,
+        in_person_ok INTEGER DEFAULT 1,
+        preferred_contact_note TEXT DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS volunteer_connections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        volunteer_user_id INTEGER NOT NULL,
+        requester_user_id INTEGER NOT NULL,
+        help_category TEXT DEFAULT '',
+        message TEXT NOT NULL,
+        preferred_reply TEXT DEFAULT '',
+        status TEXT DEFAULT 'PENDING',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (volunteer_user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (requester_user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+    """)
+
     cursor.execute("SELECT COUNT(*) as count FROM users")
     if cursor.fetchone()["count"] == 0 and is_demo_seed_enabled():
         seed_data(cursor)
+
+    # Idempotently seed initial volunteer listings for demo accounts when demo mode is enabled
+    if is_demo_seed_enabled():
+        try:
+            cursor.execute("SELECT COUNT(*) as cnt FROM volunteer_profiles")
+            if cursor.fetchone()["cnt"] == 0:
+                seed_demo_volunteers(cursor)
+        except Exception:
+            pass
 
     # When SEED_DEMO is off, automatically lock any pre-existing demo persona accounts,
     # strip demo Site Admin privileges, and revoke any active demo sessions/tokens.
@@ -1707,8 +1877,8 @@ def init_db():
                 target_geography = COALESCE(NULLIF(TRIM(target_geography), ''), 'Local & Online Community'),
                 contact_info = COALESCE(
                     NULLIF(TRIM(contact_info), ''),
-                    (SELECT u.username || ' — ' || u.email FROM users u WHERE u.id = feed_items.author_id),
-                    'Community Organizer — support@gooddeeds.space'
+                    (SELECT '@' || u.username FROM users u WHERE u.id = feed_items.author_id),
+                    'Community Organizer'
                 )
             WHERE item_type = 'POST'
               AND (target_audience IS NULL OR TRIM(target_audience) = ''
@@ -1842,6 +2012,71 @@ def seed_data(cursor):
     ]
     cursor.executemany("INSERT INTO group_invitations (group_id, sender_id, recipient_username, message, status) VALUES (?, ?, ?, ?, ?)", invites)
 
+    seed_demo_volunteers(cursor)
+
+
+def seed_demo_volunteers(cursor):
+    """Idempotently populates welcoming volunteer listings for seeded demo community members."""
+    demo_listings = [
+        (
+            "maya@gooddeeds.space",
+            "STEM Tutoring, Coding Mentorship & Career Prep",
+            ["Tutoring & Mentoring", "Career & Resume Coaching"],
+            "Happy to help high school & college students with Python, math homework, resume reviews, and mock interviews — 1-on-1 or small study groups.",
+            "Weekday Evenings & Saturday Mornings",
+            "Bay Area / Eastside & Virtual",
+            1,
+            1,
+            "Quickest reply via GoodDeeds Connect; happy to set up a 30-min Zoom or library meetup.",
+        ),
+        (
+            "marcus@gooddeeds.space",
+            "Weekend Food Pantry Pickup, Moving Help & Yard Cleanup",
+            ["Food & Supply Delivery", "Home & Yard Assistance", "Event & Cleanup Crew"],
+            "I have a hatchback and free Saturday mornings to deliver groceries, help seniors carry heavy items, or coordinate neighborhood park cleanups.",
+            "Weekends (Sat & Sun)",
+            "Oakwood District & Greater Metro",
+            0,
+            1,
+            "Reach out anytime by Friday afternoon so I can add your stop to our Saturday route.",
+        ),
+        (
+            "elena@gooddeeds.space",
+            "Peer Listening, Stress Grounding & Caregiver Support",
+            ["Mental Health & Peer Support", "Translation & Navigation"],
+            "Licensed counselor offering free community grounding workshops, caregiver check-ins, and help navigating local wellness & sliding-scale clinics (English / Spanish).",
+            "Tuesday & Thursday Evenings",
+            "Citywide & Online (Global)",
+            1,
+            1,
+            "Connect via GoodDeeds to schedule a peer listening session or ask for local clinic referrals.",
+        ),
+        (
+            "arthur@gooddeeds.space",
+            "Senior Tech Setup, History Tutoring & Friendly Calls",
+            ["Senior Companion & Tech Help", "Tutoring & Mentoring"],
+            "Retired teacher happy to help older adults set up smartphones, telehealth apps, or email — and love chatting with students working on essays or history projects.",
+            "Weekday Mornings & Afternoons",
+            "Community Senior Center & Remote",
+            1,
+            1,
+            "Happy to meet at the community library or walk through steps slowly over phone/video.",
+        ),
+    ]
+    for email_addr, headline, cats, summary, avail, loc, remote_ok, in_person_ok, note in demo_listings:
+        cursor.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", (email_addr,))
+        urow = cursor.fetchone()
+        if not urow:
+            continue
+        cursor.execute(
+            """
+            INSERT OR IGNORE INTO volunteer_profiles
+              (user_id, is_active, headline, help_categories, skills_summary, availability, location_area, remote_ok, in_person_ok, preferred_contact_note)
+            VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (urow["id"], headline, json.dumps(cats), summary, avail, loc, remote_ok, in_person_ok, note),
+        )
+
 def format_last_active_date(dt_str: str) -> str:
     if not dt_str:
         return "Never"
@@ -1949,6 +2184,14 @@ def get_platform_stats() -> dict:
     cursor.execute("SELECT COUNT(*) as cnt FROM comments")
     total_comments = cursor.fetchone()["cnt"]
 
+    cursor.execute("""
+        SELECT COUNT(*) as cnt
+        FROM volunteer_profiles vp
+        JOIN users u ON vp.user_id = u.id
+        WHERE vp.is_active = 1 AND COALESCE(u.is_banned, 0) = 0
+    """)
+    active_volunteers = cursor.fetchone()["cnt"]
+
     conn.close()
 
     return {
@@ -1957,7 +2200,8 @@ def get_platform_stats() -> dict:
         "active_spaces": active_spaces,
         "total_posts": total_posts,
         "total_reactions": total_reactions,
-        "total_comments": total_comments
+        "total_comments": total_comments,
+        "active_volunteers": active_volunteers,
     }
 
 if __name__ == "__main__":

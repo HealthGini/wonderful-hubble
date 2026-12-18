@@ -9,4 +9,5 @@ test_*.js
 .env
 .env.*
 !.env.example
+.tools/
 

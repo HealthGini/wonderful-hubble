@@ -8,30 +8,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <!-- Tailwind CSS via CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Self-hosted Compiled Tailwind CSS (no runtime CDN) -->
+  <link rel="stylesheet" href="/tailwind.css">
   <link rel="stylesheet" href="/style.css">
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-            heading: ['"Outfit"', '"Plus Jakarta Sans"', 'sans-serif']
-          },
-          colors: {
-            warmcream: '#faf9f6',
-            warmamber: '#f59e0b',
-            sunset: '#f97316',
-            softrose: '#fb7185',
-            deepteal: '#0f766e',
-            slatecharcoal: '#1c1917',
-            softslate: '#292524'
-          }
-        }
-      }
-    }
-  </script>
 </head>
 <body class="bg-[#faf9f6] text-stone-800 antialiased min-h-screen flex flex-col font-sans selection:bg-amber-500 selection:text-white">
 
@@ -41,15 +20,9 @@
   </a>
 
   <!-- Header & Primary Navigation -->
-  <header class="bg-white/85 backdrop-blur-xl border-b border-stone-200/70 sticky top-0 z-40 shadow-sm">
-    <div id="site-beta-banner" class="bg-indigo-50/90 border-b border-indigo-100 text-indigo-900 text-xs font-semibold py-1.5 px-4 text-center">
-      <span class="inline-flex flex-wrap items-center justify-center gap-1.5">
-        <span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white font-black text-[10px] uppercase tracking-wider">Beta</span>
-        <span>GoodDeeds.space is currently in <strong>Beta</strong> and under active development — some features may change as we continue improving the community experience.</span>
-      </span>
-    </div>
+  <header class="gd-header sticky top-0 z-40">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      <div class="flex justify-between items-center min-h-[80px] py-2 gap-4">
+      <div class="flex justify-between items-center min-h-[68px] py-2 gap-4">
         
         <!-- Mobile Menu Button -->
         <button id="mobile-menu-btn" onclick="toggleMobileMenu()" class="lg:hidden p-2 rounded-2xl text-stone-700 hover:bg-stone-100 focus:outline-none touch-target" aria-label="Toggle Mobile Menu">
@@ -63,22 +36,22 @@
           <a id="site-brand-logo" href="/#/" class="inline-flex items-baseline py-1 px-2 rounded-2xl touch-target shrink-0 transition hover:opacity-90 select-none font-heading tracking-tight">
             <span class="text-2xl sm:text-3xl font-black bg-gradient-to-r from-emerald-600 via-teal-600 to-amber-600 bg-clip-text text-transparent">GoodDeeds</span><span class="text-xl sm:text-2xl font-extrabold text-amber-600">.space</span>
           </a>
-          <span id="site-beta-badge" title="GoodDeeds.space is in Beta — under active development and some features may change." class="px-2.5 py-0.5 text-[11px] font-black tracking-wider uppercase rounded-full bg-indigo-600 text-white shadow-xs select-none cursor-help">
+          <span id="site-beta-badge" title="GoodDeeds.space is in Beta — under active development and some features may change." class="px-2.5 py-0.5 text-[11px] font-black tracking-wider uppercase rounded-full bg-teal-700 text-white shadow-xs select-none cursor-help">
             Beta
           </span>
         </div>
 
         <!-- Navigation Links -->
-        <nav class="hidden lg:flex items-center space-x-2" aria-label="Main Navigation">
+        <nav class="hidden lg:flex items-center space-x-1.5" aria-label="Main Navigation">
           <!-- Unified Spaces Dropdown -->
           <div class="relative group" id="quick-nav-container">
-            <button type="button" class="px-4 py-2.5 rounded-full font-bold text-sm text-stone-700 hover:bg-amber-50 hover:text-amber-900 transition flex items-center space-x-1.5" aria-haspopup="true" aria-expanded="false">
+            <button type="button" class="px-4 py-2 rounded-full font-bold text-sm text-stone-700 hover:bg-stone-100 hover:text-stone-950 transition flex items-center space-x-1.5" aria-haspopup="true" aria-expanded="false">
               <span>👥 Spaces</span>
               <span aria-hidden="true" class="text-[10px] text-stone-400">▼</span>
             </button>
             
             <div class="absolute left-0 mt-1.5 w-72 bg-white border border-stone-200/80 rounded-3xl shadow-xl hidden group-hover:block z-50 py-3 animate-fadeIn">
-              <a href="/#/groups" class="block px-4 py-2.5 text-sm font-bold text-indigo-600 hover:bg-indigo-50/70 transition flex items-center space-x-2">
+              <a href="/#/groups" class="block px-4 py-2.5 text-sm font-bold text-teal-700 hover:bg-teal-50/70 transition flex items-center space-x-2">
                 <span>🌐</span><span>Browse Spaces & Create New →</span>
               </a>
               <div class="px-4 py-1.5 mt-1 text-[11px] font-extrabold tracking-wider text-stone-400 border-t border-stone-100 uppercase">My Joined Spaces</div>
@@ -87,6 +60,11 @@
               </div>
             </div>
           </div>
+
+          <!-- Volunteers Directory Link -->
+          <a id="nav-volunteers-link" href="/#/volunteers" class="px-4 py-2 rounded-full font-bold text-sm text-teal-900 bg-teal-50/80 hover:bg-teal-100 border border-teal-200/80 transition inline-flex items-center space-x-1.5 touch-target">
+            <span>🤝 Volunteers</span>
+          </a>
         </nav>
 
         <!-- Auth & Action Controls -->
@@ -182,6 +160,9 @@
                   <a href="/#/profile" onclick="closeProfileDropdown()" class="block px-4 py-2.5 text-sm font-bold text-stone-700 hover:bg-stone-50 transition flex items-center space-x-2">
                     <span>👤</span><span>View My Profile →</span>
                   </a>
+                  <button type="button" onclick="closeProfileDropdown(); openVolunteerProfileModal();" class="w-full text-left px-4 py-2.5 text-sm font-bold text-teal-700 hover:bg-teal-50 transition flex items-center space-x-2">
+                    <span>🤝</span><span>My Volunteer Listing →</span>
+                  </button>
                   <button type="button" onclick="closeProfileDropdown(); openInviteWebsiteModal();" class="w-full text-left px-4 py-2.5 text-sm font-bold text-emerald-700 hover:bg-emerald-50 transition flex items-center space-x-2">
                     <span>💌</span><span>Invite Friends →</span>
                   </button>
@@ -217,6 +198,7 @@
         </div>
       </div>
       <div class="space-y-1">
+        <a href="/#/volunteers" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-teal-800 hover:bg-teal-50">🤝 Community Volunteers</a>
         <a href="/#/groups" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-stone-700 hover:bg-stone-100">👥 Browse Spaces</a>
         <a href="/#/feed" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-indigo-700 hover:bg-indigo-50">🌐 Community Feed</a>
       </div>
@@ -228,36 +210,33 @@
 
     <!-- ================== VIEW 1: WELCOMING LANDING PAGE ================== -->
     <section id="view-landing" class="space-y-5">
-      <div id="landing-hero-card" class="bg-gradient-to-br from-amber-500/10 via-rose-500/5 to-indigo-600/10 bg-white rounded-3xl px-6 py-5 sm:px-8 sm:py-6 text-stone-900 shadow-sm border border-stone-200/80 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-6">
-        <div class="space-y-2.5 max-w-2xl relative z-10">
-          <span class="px-3 py-0.5 rounded-full bg-amber-100 font-extrabold tracking-wider text-[11px] border border-amber-300/60 inline-block uppercase text-amber-900 shadow-2xs">✨ Promoting Goodness in Our Communities</span>
+      <div id="landing-hero-card" class="rounded-3xl px-6 py-6 sm:px-9 sm:py-7 text-stone-900 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-7">
+        <div class="space-y-3 max-w-2xl relative z-10">
+          <p class="text-xs font-extrabold tracking-widest uppercase text-teal-700">Promoting Goodness in Our Communities</p>
           <h1 id="landing-hero-headline" class="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight leading-tight font-heading text-stone-700">Become the Best Version of Yourself — One Good Deed at a Time.</h1>
-          <p class="text-sm sm:text-base text-stone-600 font-medium leading-snug">
-            gooddeeds.space is a universal social platform built to enable collaboration, recognize intrinsic kindness with public Kudos, and lend or seek support across mental health, education, and community services.
+          <p class="text-sm sm:text-base text-stone-600 font-medium leading-relaxed">
+            GoodDeeds.space connects neighbors to recognize everyday kindness with public Kudos, share local resources and events, and find or list community volunteers ready to help.
           </p>
-          <div class="flex flex-wrap gap-3 pt-1">
-            <a href="/#/feed" class="landing-hero-cta px-5 py-2 rounded-full font-extrabold text-sm bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-sm shadow-amber-500/20 transition inline-flex items-center justify-center">
+          <div class="flex flex-wrap gap-2.5 pt-1">
+            <a href="/#/feed" class="landing-hero-cta px-5 py-2.5 rounded-full font-extrabold text-sm bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-sm shadow-amber-500/20 transition inline-flex items-center justify-center">
               Explore GoodDeeds.space ↗
             </a>
-            <a id="landing-signup-link" href="/signup" onclick="openSignupPage(); return false;" class="landing-hero-cta px-5 py-2 rounded-full font-extrabold text-sm bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300 transition inline-flex items-center justify-center">
+            <a id="landing-volunteers-cta" href="/#/volunteers" class="landing-hero-cta px-5 py-2.5 rounded-full font-extrabold text-sm bg-teal-700 hover:bg-teal-800 text-white shadow-sm shadow-teal-700/15 transition inline-flex items-center justify-center gap-1.5">
+              <span>🤝</span><span>Find or Become a Volunteer</span>
+            </a>
+            <a id="landing-signup-link" href="/signup" onclick="openSignupPage(); return false;" class="landing-hero-cta px-5 py-2.5 rounded-full font-extrabold text-sm bg-white hover:bg-stone-100 text-stone-800 border border-stone-300/90 transition inline-flex items-center justify-center">
               Join Today
             </a>
           </div>
         </div>
 
-        <div class="bg-white/90 p-4 sm:p-5 rounded-2xl border border-stone-200/80 backdrop-blur-xl max-w-md lg:max-w-lg w-full shadow-md relative z-10 space-y-2.5">
+        <div class="bg-white/95 p-4 sm:p-5 rounded-2xl border border-stone-200/80 max-w-md lg:max-w-lg w-full shadow-sm relative z-10 space-y-3">
           <div class="flex items-center justify-between border-b border-stone-100 pb-2">
-            <div class="flex items-center space-x-2">
-              <span class="relative flex h-2.5 w-2.5">
-                <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-              </span>
-              <span class="font-black text-[11px] uppercase tracking-widest text-emerald-800">Community Ripple</span>
-            </div>
-            <span class="text-[11px] font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full text-emerald-800">Active Now</span>
+            <span class="font-extrabold text-[11px] uppercase tracking-widest text-teal-800">Community Ripple</span>
+            <a href="/#/volunteers" class="text-[11px] font-bold bg-teal-50 hover:bg-teal-100 border border-teal-200/80 px-2.5 py-0.5 rounded-full text-teal-800 transition">🤝 <span id="stat-active-volunteers">...</span> Volunteers Ready</a>
           </div>
           <div class="space-y-2.5">
-            <div class="bg-amber-50/70 px-3.5 py-2.5 rounded-xl border border-amber-200/70 flex items-start space-x-2.5">
+            <div class="bg-amber-50/60 px-3.5 py-2.5 rounded-xl border border-amber-200/60 flex items-start space-x-2.5">
               <span class="text-lg pt-0.5" aria-hidden="true">🌟</span>
               <div>
                 <p class="text-xs font-bold text-stone-900 leading-snug">"Massive thank you to Marcus for organizing our weekend food pantry restock!"</p>
@@ -265,20 +244,20 @@
               </div>
             </div>
             <div id="landing-platform-stats-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div class="bg-stone-50 px-2.5 py-2 rounded-xl border border-stone-200 text-center">
+              <div class="bg-stone-50/90 px-2.5 py-2 rounded-xl border border-stone-200/80 text-center">
                 <div id="stat-acts-of-kindness" class="text-xl font-black tracking-tight text-stone-900">...</div>
                 <div class="text-[10px] font-extrabold text-stone-500 uppercase tracking-tight leading-tight mt-0.5">Acts of Kindness</div>
               </div>
-              <div class="bg-stone-50 px-2.5 py-2 rounded-xl border border-stone-200 text-center">
+              <div class="bg-stone-50/90 px-2.5 py-2 rounded-xl border border-stone-200/80 text-center">
                 <div id="stat-community-members" class="text-xl font-black tracking-tight text-amber-600">...</div>
                 <div class="text-[10px] font-extrabold text-stone-500 uppercase tracking-tight leading-tight mt-0.5">Community Members</div>
               </div>
-              <div class="bg-stone-50 px-2.5 py-2 rounded-xl border border-stone-200 text-center">
+              <div class="bg-stone-50/90 px-2.5 py-2 rounded-xl border border-stone-200/80 text-center">
                 <div id="stat-active-spaces" class="text-xl font-black tracking-tight text-indigo-600">...</div>
                 <div class="text-[10px] font-extrabold text-stone-500 uppercase tracking-tight leading-tight mt-0.5">Active Spaces</div>
               </div>
-              <div class="bg-stone-50 px-2.5 py-2 rounded-xl border border-stone-200 text-center flex items-center justify-center">
-                <div id="stat-free-open" class="text-xs font-black uppercase tracking-tight text-emerald-600 leading-snug">Free &amp; Open Spaces</div>
+              <div class="bg-teal-50/80 px-2.5 py-2 rounded-xl border border-teal-200/80 text-center flex items-center justify-center">
+                <div id="stat-free-open" class="text-xs font-black uppercase tracking-tight text-teal-700 leading-snug">Free &amp; Open Spaces</div>
               </div>
             </div>
           </div>
@@ -345,6 +324,7 @@
             </div>
             <div class="flex items-center gap-2">
               <span id="landing-mode-helper-label" class="text-[11px] font-semibold text-slate-600 hidden sm:inline">Prefer asking in plain English? Switch to <button type="button" onclick="switchSearchMode('landing', 'chat')" class="chat-chip-btn text-indigo-700 hover:text-indigo-900 font-extrabold underline underline-offset-2">Ask in Chat</button></span>
+              <button type="button" id="btn-landing-chat-expand" onclick="toggleChatAreaExpand('landing')" class="hidden chat-chip-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition">⤢ Expand Chat</button>
               <button type="button" id="btn-landing-chat-reset" onclick="clearChatSearch('landing')" class="chat-chip-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">Reset Search</button>
             </div>
           </div>
@@ -425,10 +405,10 @@
               <button type="button" onclick="askChatPromptChip('landing', 'Which Community Spaces can I join?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300/80 transition">👥 Community Spaces</button>
             </div>
 
-            <div id="landing-chat-messages" class="max-h-80 overflow-y-auto space-y-2.5 bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5" aria-live="polite">
+            <div id="landing-chat-messages" class="max-h-[36rem] resize-y overflow-y-auto space-y-2.5 bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5" aria-live="polite">
               <div class="flex items-start gap-2.5">
                 <div class="w-7 h-7 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-black shrink-0 shadow-xs">💬</div>
-                <div class="bg-white border border-slate-200/90 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm text-slate-700 shadow-2xs max-w-3xl">
+                <div class="bg-white border border-slate-200/90 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm text-slate-700 shadow-2xs flex-1 w-full">
                   <p class="font-bold text-slate-900">Ask anything about GoodDeeds.space!</p>
                   <p class="text-xs text-slate-600 mt-0.5">Search Posts, Community Events, Community Resources, Kudos, Spaces, or contacts in natural language — and ask follow-up questions anytime.</p>
                 </div>
@@ -461,16 +441,16 @@
     <section id="view-feed" class="hidden space-y-6">
       <div id="pending-invitations-banner" class="hidden"></div>
       <!-- Community Creation Bar -->
-      <div id="community-creation-bar" class="bg-gradient-to-r from-amber-500/10 via-white to-indigo-600/10 p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-md flex flex-col md:flex-row items-center justify-between gap-4 sm:gap-6">
-        <div class="space-y-1 text-center md:text-left">
-          <h2 class="text-2xl font-black text-slate-900 tracking-tight">Promote Goodness Today</h2>
-          <p class="text-slate-600 font-medium text-sm sm:text-base">Recognize kindness with public appreciation or share community news and updates.</p>
+      <div id="community-creation-bar" class="gd-surface-card bg-gradient-to-r from-amber-50/70 via-white to-teal-50/70 p-5 sm:p-6 rounded-2xl flex flex-col lg:flex-row items-center justify-between gap-4 sm:gap-6">
+        <div class="space-y-1 text-center lg:text-left">
+          <h2 class="text-2xl font-black text-stone-900 tracking-tight">Promote Goodness Today</h2>
+          <p class="text-stone-600 font-medium text-sm sm:text-base">Recognize kindness with public Kudos or share local resources &amp; events with your Spaces.</p>
         </div>
-        <div class="flex flex-wrap items-center justify-center gap-3 shrink-0">
-          <button onclick="openModal('modal-kudos')" class="px-6 py-3.5 rounded-2xl font-extrabold text-base bg-gradient-to-r from-amber-500 to-yellow-500 text-white shadow-lg shadow-amber-500/25 hover:from-amber-600 hover:to-yellow-600 transition touch-target flex items-center space-x-2">
+        <div class="flex flex-wrap items-center justify-center gap-2.5 shrink-0">
+          <button onclick="openModal('modal-kudos')" class="px-5 py-3 rounded-2xl font-extrabold text-sm sm:text-base bg-gradient-to-r from-amber-500 to-yellow-500 text-white shadow-md shadow-amber-500/20 hover:from-amber-600 hover:to-yellow-600 transition touch-target flex items-center space-x-2">
             <span>✨ Give Public Kudos</span>
           </button>
-          <button onclick="openModal('modal-post')" class="px-6 py-3.5 rounded-2xl font-extrabold text-base bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-600/25 hover:from-indigo-700 hover:to-violet-700 transition touch-target flex items-center space-x-2">
+          <button onclick="openModal('modal-post')" class="px-5 py-3 rounded-2xl font-extrabold text-sm sm:text-base bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-600/20 transition touch-target flex items-center space-x-2">
             <span>✍️ Create New Post</span>
           </button>
         </div>
@@ -499,6 +479,7 @@
               <option value="all">🌐 Search All Spaces</option>
               <option value="my_spaces">⭐ My Joined Spaces Only</option>
             </select>
+            <button type="button" id="btn-feed-chat-expand" onclick="toggleChatAreaExpand('feed')" class="hidden chat-chip-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition">⤢ Expand Chat</button>
             <button type="button" id="btn-feed-chat-reset" onclick="clearChatSearch('feed')" class="chat-chip-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">Reset Search</button>
           </div>
         </div>
@@ -588,10 +569,10 @@
             <button type="button" onclick="askChatPromptChip('feed', 'Which Community Spaces can I join?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300/80 transition">👥 Community Spaces</button>
           </div>
 
-          <div id="feed-chat-messages" class="max-h-80 overflow-y-auto space-y-2.5 bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5" aria-live="polite">
+          <div id="feed-chat-messages" class="max-h-[36rem] resize-y overflow-y-auto space-y-2.5 bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5" aria-live="polite">
             <div class="flex items-start gap-2.5">
               <div class="w-7 h-7 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-black shrink-0 shadow-xs">💬</div>
-              <div class="bg-white border border-slate-200/90 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm text-slate-700 shadow-2xs max-w-3xl">
+              <div class="bg-white border border-slate-200/90 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm text-slate-700 shadow-2xs flex-1 w-full">
                 <p class="font-bold text-slate-900">Ask anything about GoodDeeds.space!</p>
                 <p class="text-xs text-slate-600 mt-0.5">Search Posts, Community Events, Community Resources, Kudos, Spaces, or contacts in natural language — and ask follow-up questions anytime.</p>
               </div>
@@ -701,10 +682,15 @@
           </div>
 
       <!-- Tab Content 1: Chat Board -->
-      <div id="gcontent-chat" class="space-y-6 animate-fadeIn">
-        <div class="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-          <h3 class="text-xl font-extrabold text-slate-900 tracking-tight">💬 Chat Board</h3>
-          <form onsubmit="event.preventDefault(); sendGroupChat();" class="space-y-3">
+      <div id="gcontent-chat" class="space-y-4 animate-fadeIn">
+        <div class="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-sm space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-xl font-extrabold text-slate-900 tracking-tight">💬 Chat Board</h3>
+            <button type="button" id="btn-group-chat-expand" onclick="toggleSpaceChatExpand()" class="px-3 py-1 rounded-xl text-xs font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition touch-target shrink-0" title="Toggle compact Space header to give more vertical room for Chat Board messages">
+              ⤢ Expand Chat Area
+            </button>
+          </div>
+          <form onsubmit="event.preventDefault(); sendGroupChat();" class="space-y-2.5">
             <div class="flex flex-col sm:flex-row gap-3">
               <div class="relative flex-1">
                 <input type="text" id="group-chat-input" autocomplete="off" oninput="handleChatMentionInput(this)" onclick="handleChatMentionInput(this)" onkeydown="handleChatMentionKeydown(event)" placeholder="Type a message (use @username to email a member directly)..." class="w-full px-4 py-3.5 rounded-xl border border-slate-300 font-medium text-base bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-indigo-600 transition">
@@ -833,6 +819,9 @@
         </div>
       </div>
 
+      <!-- Profile Volunteer Status & Ways I Can Help Card -->
+      <div id="prof-volunteer-section" class="hidden"></div>
+
       <div class="bg-gradient-to-r from-amber-50 via-slate-50 to-indigo-50 p-8 rounded-3xl border border-slate-200 shadow-sm text-center space-y-4 max-w-3xl mx-auto">
         <div class="text-4xl">🌟 📝</div>
         <h2 id="prof-banner-heading" class="text-2xl font-black text-slate-900 tracking-tight">Looking for your Kudos or Posts?</h2>
@@ -847,6 +836,69 @@
             📝 Open Posts
           </button>
         </div>
+      </div>
+    </section>
+
+    <!-- ================== VIEW 6B: COMMUNITY VOLUNTEER DIRECTORY ================== -->
+    <section id="view-volunteers" class="hidden space-y-6">
+      <!-- Editorial Volunteer Hub Header -->
+      <div class="volunteer-hero-surface rounded-3xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <div class="space-y-2.5 max-w-2xl">
+          <p class="text-xs font-extrabold uppercase tracking-widest text-teal-700">Neighbor-to-Neighbor Support</p>
+          <h1 class="text-3xl sm:text-4xl font-black text-stone-900 tracking-tight leading-tight">Community Volunteers</h1>
+          <p class="text-stone-600 text-base font-medium leading-relaxed">
+            Find neighbors offering tutoring, senior tech help, errands, peer listening, career coaching, and local hands-on support — or list the ways you can lend a hand.
+          </p>
+          <div class="flex flex-wrap items-center gap-2 pt-1 text-xs font-bold text-teal-900">
+            <span id="volunteers-count-badge" class="px-3 py-1 rounded-full bg-teal-100/80 border border-teal-200">Loading volunteers...</span>
+            <span class="px-3 py-1 rounded-full bg-white border border-stone-200 text-stone-600">🔒 Private email relay — emails stay hidden until you choose to reply</span>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 shrink-0">
+          <button id="btn-open-volunteer-profile" type="button" onclick="openVolunteerProfileModal()" class="px-6 py-3.5 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-black text-sm sm:text-base shadow-md shadow-teal-700/20 transition touch-target inline-flex items-center gap-2">
+            <span>🤝</span><span id="btn-open-volunteer-profile-label">List Yourself as a Volunteer</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Authenticated User's Volunteer Connection Requests Strip -->
+      <div id="volunteer-connections-panel" class="hidden gd-surface-card p-5 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
+          <div>
+            <h2 class="text-lg font-black text-stone-900">📬 Your Volunteer Connections</h2>
+            <p class="text-xs font-medium text-stone-500">Incoming requests from neighbors and requests you have sent.</p>
+          </div>
+          <button type="button" onclick="loadVolunteersDirectory()" class="chat-chip-btn px-3 py-1.5 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-xs transition">↻ Refresh</button>
+        </div>
+        <div id="volunteer-connections-list" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+      </div>
+
+      <!-- Search & Filter Bar -->
+      <div class="gd-surface-card p-4 sm:p-5 space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          <div class="md:col-span-6 relative">
+            <input type="search" id="volunteer-search-input" oninput="scheduleVolunteersSearch()" placeholder="Search skills, tutoring, senior help, neighborhood, or volunteer name..." class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus:bg-white focus:border-teal-600 font-semibold text-sm text-stone-900 transition">
+            <span aria-hidden="true" class="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400">🔍</span>
+          </div>
+          <div class="md:col-span-3 flex items-center gap-1.5 bg-stone-100 p-1 rounded-xl border border-stone-200/80">
+            <button type="button" data-vmode="all" onclick="setVolunteerModeFilter('all')" class="volunteer-mode-pill flex-1 px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-white text-teal-900 shadow-xs transition">All</button>
+            <button type="button" data-vmode="remote" onclick="setVolunteerModeFilter('remote')" class="volunteer-mode-pill flex-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-stone-600 hover:text-stone-900 transition">💻 Remote</button>
+            <button type="button" data-vmode="in_person" onclick="setVolunteerModeFilter('in_person')" class="volunteer-mode-pill flex-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-stone-600 hover:text-stone-900 transition">📍 Local</button>
+          </div>
+          <div class="md:col-span-3">
+            <select id="volunteer-space-select" onchange="loadVolunteersDirectory()" aria-label="Filter volunteers by Space" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white font-bold text-xs sm:text-sm text-stone-700 focus:border-teal-600 transition">
+              <option value="">All Community Spaces</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Ways to Help Category Filter Pills -->
+        <div id="volunteer-category-pills" class="flex flex-wrap items-center gap-2 pt-1 border-t border-stone-100"></div>
+      </div>
+
+      <!-- Volunteers Cards Grid -->
+      <div id="volunteers-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div class="col-span-full text-center py-12 text-stone-400 font-bold">Loading community volunteers...</div>
       </div>
     </section>
 
@@ -2352,6 +2404,112 @@
         </div>
       </div>
     </div>
+  </dialog>
+
+  <!-- Modal: List / Edit Volunteer Profile -->
+  <dialog id="modal-volunteer-profile" class="rounded-3xl p-0 max-w-2xl w-[94%] bg-white overflow-hidden">
+    <div class="bg-gradient-to-r from-teal-700 to-emerald-700 px-6 py-5 text-white flex justify-between items-center">
+      <div>
+        <h3 id="vol-profile-modal-title" class="text-xl sm:text-2xl font-black tracking-tight">🤝 List Yourself as a Volunteer</h3>
+        <p class="text-teal-100 text-xs sm:text-sm font-medium mt-0.5">Share the ways you can help so neighbors can discover and connect with you.</p>
+      </div>
+      <button type="button" onclick="closeModal('modal-volunteer-profile')" class="p-2 rounded-full hover:bg-white/15 text-white font-black text-lg transition touch-target" aria-label="Close">✕</button>
+    </div>
+    <form id="volunteer-profile-form" onsubmit="handleVolunteerProfileSubmit(event)" class="p-6 space-y-5 max-h-[78vh] overflow-y-auto">
+      <label class="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-teal-50/70 border border-teal-200 cursor-pointer">
+        <div>
+          <span class="block font-extrabold text-sm text-teal-950">Show my listing in the Volunteer Directory</span>
+          <span class="block text-xs text-teal-800/80 font-medium">You can pause or update your availability anytime.</span>
+        </div>
+        <input type="checkbox" id="vol-input-active" checked class="w-5 h-5 accent-teal-700 rounded cursor-pointer">
+      </label>
+
+      <div class="space-y-1.5">
+        <label for="vol-input-headline" class="block font-extrabold text-sm text-stone-800">Short Headline *</label>
+        <input type="text" id="vol-input-headline" maxlength="140" placeholder="e.g., Weekend Math Tutor & Resume Reviewer, or Senior Tech Helper" class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus:bg-white focus:border-teal-600 font-semibold text-sm text-stone-900 transition">
+      </div>
+
+      <div class="space-y-2">
+        <label class="block font-extrabold text-sm text-stone-800">Ways You Can Help * <span class="text-xs font-medium text-stone-500">(select all that apply)</span></label>
+        <div id="vol-input-categories-box" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="vol-input-summary" class="block font-extrabold text-sm text-stone-800">How You Can Help &amp; Experience *</label>
+        <textarea id="vol-input-summary" rows="3" maxlength="1200" placeholder="Share a few details about what you're happy to help with, languages spoken, tools you have, or who you'd love to support..." class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus:bg-white focus:border-teal-600 font-medium text-sm text-stone-900 transition"></textarea>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="space-y-1.5">
+          <label for="vol-input-availability" class="block font-extrabold text-sm text-stone-800">Typical Availability</label>
+          <input type="text" id="vol-input-availability" maxlength="120" placeholder="e.g., Weekends, Tue/Thu Evenings, Flexible" class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus:bg-white focus:border-teal-600 font-medium text-sm text-stone-900 transition">
+        </div>
+        <div class="space-y-1.5">
+          <label for="vol-input-location" class="block font-extrabold text-sm text-stone-800">Neighborhood / Area</label>
+          <input type="text" id="vol-input-location" maxlength="120" placeholder="e.g., Eastside / Bellevue & Virtual" class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus:bg-white focus:border-teal-600 font-medium text-sm text-stone-900 transition">
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-5 pt-1">
+        <label class="inline-flex items-center gap-2 text-sm font-bold text-stone-800 cursor-pointer">
+          <input type="checkbox" id="vol-input-remote" checked class="w-4 h-4 accent-teal-700 rounded">
+          <span>💻 Available Remotely / Online</span>
+        </label>
+        <label class="inline-flex items-center gap-2 text-sm font-bold text-stone-800 cursor-pointer">
+          <input type="checkbox" id="vol-input-inperson" checked class="w-4 h-4 accent-teal-700 rounded">
+          <span>📍 Available In-Person Locally</span>
+        </label>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="vol-input-contact-note" class="block font-extrabold text-sm text-stone-800">Connection Note <span class="text-xs font-medium text-stone-500">(optional — your private email is never displayed publicly)</span></label>
+        <input type="text" id="vol-input-contact-note" maxlength="280" placeholder="e.g., Happy to schedule a quick Zoom or meet at the public library." class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus:bg-white focus:border-teal-600 font-medium text-sm text-stone-900 transition">
+      </div>
+
+      <div class="flex justify-end gap-3 pt-3 border-t border-stone-100">
+        <button type="button" onclick="closeModal('modal-volunteer-profile')" class="px-5 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-sm transition">Cancel</button>
+        <button type="submit" id="btn-save-volunteer-profile" class="px-6 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-md transition touch-target">Save Volunteer Listing</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Connect with a Volunteer -->
+  <dialog id="modal-volunteer-connect" class="rounded-3xl p-0 max-w-xl w-[94%] bg-white overflow-hidden">
+    <div class="bg-gradient-to-r from-teal-700 to-cyan-700 px-6 py-5 text-white flex justify-between items-center">
+      <div>
+        <h3 id="vol-connect-modal-title" class="text-xl font-black tracking-tight">💬 Connect with Volunteer</h3>
+        <p class="text-teal-100 text-xs sm:text-sm font-medium mt-0.5">Send a respectful note describing how they can help.</p>
+      </div>
+      <button type="button" onclick="closeModal('modal-volunteer-connect')" class="p-2 rounded-full hover:bg-white/15 text-white font-black text-lg transition touch-target" aria-label="Close">✕</button>
+    </div>
+    <form id="volunteer-connect-form" onsubmit="handleVolunteerConnectSubmit(event)" class="p-6 space-y-4">
+      <input type="hidden" id="vol-connect-target-id" value="">
+      <div id="vol-connect-target-preview" class="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 flex items-center gap-3"></div>
+
+      <div class="space-y-1.5">
+        <label for="vol-connect-category" class="block font-extrabold text-sm text-stone-800">What kind of help are you reaching out about?</label>
+        <select id="vol-connect-category" class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-white font-bold text-sm text-stone-800 focus:border-teal-600 transition"></select>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="vol-connect-message" class="block font-extrabold text-sm text-stone-800">Your Message *</label>
+        <textarea id="vol-connect-message" rows="4" maxlength="1500" required placeholder="Introduce yourself and share a few details about what you need help with and your preferred timing..." class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus:bg-white focus:border-teal-600 font-medium text-sm text-stone-900 transition"></textarea>
+      </div>
+
+      <div class="space-y-1.5">
+        <label for="vol-connect-reply" class="block font-extrabold text-sm text-stone-800">Preferred Way to Follow Up <span class="text-xs font-medium text-stone-500">(optional)</span></label>
+        <input type="text" id="vol-connect-reply" maxlength="200" placeholder="e.g., Reply by email, or weekday evenings after 6 PM" class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus:bg-white focus:border-teal-600 font-medium text-sm text-stone-900 transition">
+      </div>
+
+      <p class="text-xs text-stone-500 font-medium bg-stone-50 border border-stone-200/80 rounded-xl px-3.5 py-2.5">
+        🔒 GoodDeeds sends your request via in-app notification and email relay without publicly exposing personal contact details.
+      </p>
+
+      <div class="flex justify-end gap-3 pt-2">
+        <button type="button" onclick="closeModal('modal-volunteer-connect')" class="px-5 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-sm transition">Cancel</button>
+        <button type="submit" id="btn-submit-volunteer-connect" class="px-6 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-md transition touch-target">Send Connection Request ↗</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- Toast Notification Popup -->

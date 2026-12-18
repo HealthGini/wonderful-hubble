@@ -54,6 +54,11 @@ services:
       # Optional showcase content (uses locked non-loginable author profiles when SEED_DEMO=0):
       - key: SEED_SHOWCASE_DATA
         value: "false"
+      # Security hardening flags for production:
+      - key: DISABLE_SOURCE_BROWSER
+        value: "1"
+      - key: PBKDF2_ITERATIONS
+        value: "600000"
       # Optional: set PUBLIC_BASE_URL=https://gooddeeds.space once custom domain DNS is live
       # (until set, GoodDeeds.space automatically uses RENDER_EXTERNAL_URL / request Host):
       - key: PUBLIC_BASE_URL

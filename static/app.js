@@ -227,7 +227,8 @@ function stripFormattingSyntax(rawText) {
 
 const API_BASE = "/api";
 let currentUser = null;
-let currentToken = localStorage.getItem("gd_token") || null;
+// Purge any legacy bearer token left in localStorage before HttpOnly cookie migration
+try { localStorage.removeItem("gd_token"); } catch (_) {}
 window._attachmentCache = window._attachmentCache || {};
 
 // Discussion thread & long post expansion state persistence
@@ -298,6 +299,8 @@ let feedChatHistory = [];
 let landingChatHistory = [];
 let chatFilterActive = { feed: false, landing: false };
 let isChatSubmitting = { feed: false, landing: false };
+let isChatAreaExpanded = { feed: false, landing: false };
+let isSpaceChatExpanded = false;
 let feedSearchDebounceTimer = null;
 let landingSearchDebounceTimer = null;
 
@@ -313,6 +316,25 @@ window._outboxHtmlCache = {};
 let postComposerReturnHash = "#/feed";
 let postComposerOriginGroupId = null;
 let kudosComposerReturnHash = "#/feed";
+
+// Community Volunteer Directory State (declared before startup to prevent TDZ errors)
+let volunteerDirectoryCache = [];
+let volunteerCategoriesCache = [
+  "Tutoring & Mentoring",
+  "Senior Companion & Tech Help",
+  "Food & Supply Delivery",
+  "Mental Health & Peer Support",
+  "Career & Resume Coaching",
+  "Home & Yard Assistance",
+  "Translation & Navigation",
+  "Event & Cleanup Crew",
+  "Legal / Financial Guidance",
+  "Other"
+];
+let myVolunteerProfileCache = null;
+let volunteerActiveCategory = "All";
+let volunteerActiveMode = "all";
+let volunteerSearchDebounceTimer = null;
 let kudosComposerOriginGroupId = null;
 let pendingKudosRecipient = null;
 let signupReturnHash = "#/";
@@ -503,8 +525,10 @@ async function handleRoute() {
   const rawPathname = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
   if ((!window.location.hash || window.location.hash === "#" || window.location.hash === "#/") &&
       (rawPathname === "/signup" || rawPathname === "/join" || rawPathname === "/register" ||
-       rawPathname === "/give-kudos" || rawPathname === "/send-kudos")) {
-    const routeBase = (rawPathname === "/give-kudos" || rawPathname === "/send-kudos") ? "/give-kudos" : "/signup";
+       rawPathname === "/give-kudos" || rawPathname === "/send-kudos" || rawPathname === "/volunteers")) {
+    const routeBase = rawPathname === "/volunteers"
+      ? "/volunteers"
+      : ((rawPathname === "/give-kudos" || rawPathname === "/send-kudos") ? "/give-kudos" : "/signup");
     const searchQs = (window.location.search || "").replace(/^\?/, "");
     const normalizedHash = searchQs ? `#${routeBase}?${searchQs}` : `#${routeBase}`;
     try {
@@ -547,6 +571,9 @@ async function handleRoute() {
   } else if (path === "/groups") {
     showView("view-groups");
     loadGroups();
+  } else if (path === "/volunteers") {
+    showView("view-volunteers");
+    loadVolunteersDirectory();
   } else if (path.startsWith("/group/")) {
     showView("view-group-detail");
     activeGroupId = path.split("/")[2];
@@ -658,7 +685,7 @@ function navigateTo(route) {
 }
 
 function hideAllViews() {
-  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-outbox", "view-moderation", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos"];
+  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-outbox", "view-moderation", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos"];
   views.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add("hidden");
@@ -1012,14 +1039,16 @@ async function apiFetch(endpoint, options = {}) {
   } else {
     url = API_BASE + (endpoint.startsWith("/") ? endpoint : "/" + endpoint);
   }
-  const headers = options.headers || {};
-  if (currentToken) {
-    headers["Authorization"] = `Bearer ${currentToken}`;
-  }
+  const headers = Object.assign({}, options.headers || {});
+  headers["X-Requested-With"] = "GoodDeedsSPA";
+  headers["X-GoodDeeds-Session-Mode"] = "cookie";
   if (!headers["Content-Type"]) {
     headers["Content-Type"] = "application/json";
   }
   options.headers = headers;
+  if (!options.credentials) {
+    options.credentials = "same-origin";
+  }
 
   if (options.body && typeof options.body === 'object' && !(options.body instanceof Blob) && !(options.body instanceof FormData)) {
     options.body = JSON.stringify(options.body);
@@ -1032,9 +1061,7 @@ async function apiFetch(endpoint, options = {}) {
   } catch (err) {}
 
   if (!res.ok) {
-    if (res.status === 401 && currentToken) {
-      currentToken = null;
-      localStorage.removeItem("gd_token");
+    if (res.status === 401 && currentUser) {
       currentUser = null;
       updateAuthUI(null);
     }
@@ -1044,20 +1071,14 @@ async function apiFetch(endpoint, options = {}) {
 }
 
 async function checkSession() {
-  if (!currentToken) {
-    updateAuthUI(null);
-    return;
-  }
   const timeoutPromise = new Promise(resolve => setTimeout(resolve, 2500));
   try {
-    const fetchPromise = apiFetch("/auth/me").then(data => {
-      currentUser = data.user;
+    const fetchPromise = apiFetch("/auth/me?optional=1").then(data => {
+      currentUser = (data && data.authenticated && data.user) ? data.user : null;
       updateAuthUI(currentUser);
     });
     await Promise.race([fetchPromise, timeoutPromise]);
   } catch (err) {
-    currentToken = null;
-    localStorage.removeItem("gd_token");
     currentUser = null;
     updateAuthUI(null);
   }
@@ -1123,10 +1144,7 @@ async function handleLogin(e) {
       method: "POST",
       body: JSON.stringify({ email, password })
     });
-    const token = data.token || data.access_token;
-    if (!token) throw new Error(data.error || "Login failed");
-    currentToken = token;
-    localStorage.setItem("gd_token", currentToken);
+    if (!data || !data.user) throw new Error((data && data.error) || "Login failed");
     currentUser = data.user;
     sessionPromise = Promise.resolve();
     updateAuthUI(currentUser);
@@ -1151,10 +1169,7 @@ async function presetLogin(email) {
       method: "POST",
       body: JSON.stringify({ email, password: "password123" })
     });
-    const token = data.token || data.access_token;
-    if (!token) throw new Error(data.error || "Login failed");
-    currentToken = token;
-    localStorage.setItem("gd_token", currentToken);
+    if (!data || !data.user) throw new Error((data && data.error) || "Login failed");
     currentUser = data.user;
     sessionPromise = Promise.resolve();
     updateAuthUI(currentUser);
@@ -1200,12 +1215,10 @@ async function handleGoogleOauthResponse(response) {
       method: "POST",
       body: { credential: tokenStr }
     });
-    if (data && data.token && data.user) {
+    if (data && data.user) {
       closeModal('modal-login');
       const dlgSignup = document.getElementById("modal-signup");
       if (dlgSignup && dlgSignup.close) dlgSignup.close();
-      currentToken = data.token;
-      localStorage.setItem("gd_token", currentToken);
       currentUser = data.user;
       if (typeof sessionPromise !== "undefined") {
         sessionPromise = Promise.resolve();
@@ -1339,8 +1352,7 @@ async function handleSignup(e) {
       })
     });
     resetSignupOtpStep();
-    currentToken = data.token;
-    localStorage.setItem("gd_token", currentToken);
+    if (!data || !data.user) throw new Error((data && data.error) || "Signup failed");
     currentUser = data.user;
     sessionPromise = Promise.resolve();
     updateAuthUI(currentUser);
@@ -1358,8 +1370,7 @@ async function logout() {
   try {
     await apiFetch("/auth/logout", { method: "POST" });
   } catch (err) {}
-  currentToken = null;
-  localStorage.removeItem("gd_token");
+  try { localStorage.removeItem("gd_token"); } catch (_) {}
   currentUser = null;
   updateAuthUI(null);
   showToast("You have logged out safely.");
@@ -1422,8 +1433,7 @@ async function handleResetPassword(e) {
     pendingPasswordResetToken = "";
     if (newPwEl) newPwEl.value = "";
     if (confirmPwEl) confirmPwEl.value = "";
-    currentToken = null;
-    localStorage.removeItem("gd_token");
+    try { localStorage.removeItem("gd_token"); } catch (_) {}
     currentUser = null;
     updateAuthUI(null);
     closeModal("modal-reset-password");
@@ -1446,7 +1456,7 @@ async function processEmailVerificationRoute(token) {
       method: "POST",
       body: JSON.stringify({ token })
     });
-    if (currentToken) {
+    if (currentUser) {
       await checkSession();
     }
     showToast("✅ " + (data.message || "Email verified successfully!"));
@@ -1496,9 +1506,9 @@ async function loadQuickNavGroups() {
       container.innerHTML = `<p class="px-4 py-3 text-slate-500 text-sm font-medium">You haven't joined any spaces yet. Explore above!</p>`;
     } else {
       container.innerHTML = groups.map(g => `
-        <a href="/#/group/${g.id}" class="flex items-center space-x-3 px-4 py-3 hover:bg-teal-50 transition touch-target border-b border-stone-100 last:border-0">
-          <img src="${g.icon_url}" class="w-8 h-8 rounded-xl object-cover shrink-0">
-          <span class="font-black text-stone-800 text-base truncate">${g.name}</span>
+        <a href="/#/group/${Number(g.id)}" class="flex items-center space-x-3 px-4 py-3 hover:bg-teal-50 transition touch-target border-b border-stone-100 last:border-0">
+          <img src="${escapeHtml(sanitizeSafeHttpUrl(g.icon_url))}" alt="${escapeHtml(g.name)}" class="w-8 h-8 rounded-xl object-cover shrink-0">
+          <span class="font-black text-stone-800 text-base truncate">${escapeHtml(g.name)}</span>
         </a>
       `).join("");
     }
@@ -1840,15 +1850,22 @@ function renderSubtypeBadgesHtml(subtypes) {
   const list = (Array.isArray(subtypes) && subtypes.length > 0) ? subtypes : ["GENERAL"];
   return list.map(st => {
     if (st === "EVENT") {
-      return `<span class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-rose-50 text-rose-800 border border-rose-200 shadow-xs">📅 Community Event</span>`;
+      return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-rose-50 text-rose-800 border border-rose-200/80">📅 Community Event</span>`;
     }
     if (st === "RESOURCE") {
-      return `<span class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-teal-50 text-teal-800 border border-teal-200 shadow-xs">📚 Community Resource</span>`;
+      return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-teal-50 text-teal-800 border border-teal-200/80">📚 Community Resource</span>`;
     }
-    return `<span class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-indigo-50 text-indigo-800 border border-indigo-200 shadow-xs">📝 General Post</span>`;
+    return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-indigo-50 text-indigo-800 border border-indigo-200/80">📝 General Post</span>`;
   }).join("");
 }
 window.renderSubtypeBadgesHtml = renderSubtypeBadgesHtml;
+
+function formatSpaceLinkLabel(name) {
+  const raw = String(name || "").trim();
+  if (!raw) return "Space";
+  return /^\p{Extended_Pictographic}/u.test(raw) ? raw : `👥 ${raw}`;
+}
+window.formatSpaceLinkLabel = formatSpaceLinkLabel;
 
 function isLongPostContent(rawText) {
   const txt = String(rawText || "").trim();
@@ -1892,12 +1909,25 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
   const shouldTruncatePost = !isKudos && !forceFullPostContent && isLongPostContent(item.content);
   const isPostTextExpanded = !shouldTruncatePost || expandedLongPosts.has(Number(item.id));
   
-  // Groups badges
-  const groupBadges = (item.groups || []).map(g => `
-    <a href="/#/group/${g.id}" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-black bg-stone-200 hover:bg-stone-300 text-stone-800 transition">
-      👥 ${escapeHtml(g.name)}
-    </a>
-  `).join(" ");
+  // Clean inline "Posted in ..." Space links (no pill clutter or duplicate 👥 emojis)
+  const allGroups = item.groups || [];
+  const renderSpaceAnchor = g =>
+    `<a href="/#/group/${Number(g.id)}" class="font-semibold text-stone-700 hover:text-teal-700 hover:underline transition">${escapeHtml(formatSpaceLinkLabel(g.name))}</a>`;
+  const visibleGroups = allGroups.slice(0, 2);
+  const hiddenGroups = allGroups.slice(2);
+  const postedInSpacesHtml = allGroups.length > 0 ? `
+    <div class="card-spaces-line flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-stone-500 pt-0.5">
+      <span class="font-medium text-stone-400">Posted in</span>
+      ${visibleGroups.map(renderSpaceAnchor).join('<span class="text-stone-300 select-none" aria-hidden="true">·</span>')}
+      ${hiddenGroups.length > 0 ? `
+        <span class="hidden inline-flex flex-wrap items-center gap-x-1.5">
+          <span class="text-stone-300 select-none" aria-hidden="true">·</span>
+          ${hiddenGroups.map(renderSpaceAnchor).join('<span class="text-stone-300 select-none" aria-hidden="true">·</span>')}
+        </span>
+        <button type="button" onclick="this.classList.add('hidden'); const el=this.previousElementSibling; if(el) el.classList.remove('hidden');" class="card-topic-link text-xs font-semibold text-teal-700 hover:underline" title="${escapeHtml(hiddenGroups.map(g => formatSpaceLinkLabel(g.name)).join(', '))}">+${hiddenGroups.length} more</button>
+      ` : ""}
+    </div>
+  ` : "";
 
   // Reactions bar
   const emojis = ["👍", "❤️", "👏", "🌟", "🤗", "🎉"];
@@ -1964,10 +1994,10 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
 
   const postSubtypeBadge = (!isKudos)
     ? renderSubtypeBadgesHtml(itemSubtypes)
-    : `<span class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-amber-200/80 text-amber-950 border border-amber-400 shadow-xs">🌟 Gratitude Kudos</span>`;
+    : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-amber-100/90 text-amber-950 border border-amber-300/90">🌟 Gratitude Kudos</span>`;
 
   const categoryBadge = (!isKudos && item.category)
-    ? `<button type="button" onclick="filterByCategory('${escapeHtml(item.category).replace(/'/g, "\\'")}')" class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 transition shadow-2xs" title="Filter by Category: ${escapeHtml(item.category)}">🏷️ ${escapeHtml(item.category)}</button>`
+    ? `<span class="text-stone-300 select-none" aria-hidden="true">·</span><button type="button" data-category="${escapeHtml(item.category)}" onclick="filterByCategory(this.dataset.category)" class="card-topic-link inline-flex items-center text-xs font-semibold text-stone-500 hover:text-indigo-700 hover:underline transition" title="Filter by topic: ${escapeHtml(item.category)}">${escapeHtml(item.category)}</button>`
     : "";
 
   // Parse attachments once so both compact summary and full view can render clickable resource buttons
@@ -2018,6 +2048,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
             ${!isKudos ? `by <a href="/#/user/${item.author_id}" class="hover:underline text-slate-700 font-bold">${highlightSearchMatches(item.author_name || "Anonymous", q)}</a> • ` : ""}⏱️ ${escapeHtml(item.created_at)}
           </span>
         </div>
+        ${postedInSpacesHtml}
 
         <!-- Why it matched badges (shown only when searching via search bar) -->
         ${q && matchInfo.reasons.length > 0 ? `
@@ -2049,20 +2080,17 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
   return `
     <article id="feed-card-${item.id}" ${isCompactSearch ? `data-search-card-id="${item.id}"` : ""} class="bg-white rounded-3xl border border-slate-200/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 ${isCompactSearch && !isCardExpanded ? 'p-4 sm:p-5 space-y-2.5' : 'p-6 sm:p-8 space-y-5'} ${cardClass}">
       
-      <!-- Card Type Ribbon & Space Badges -->
-      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${isKudos ? 'border-amber-200/60' : 'border-slate-100'}">
-        <div class="flex items-center gap-2 flex-wrap">
+      <!-- Single-Row Editorial Type Kicker & Compact Expand Control -->
+      <div class="flex items-center justify-between gap-2 pb-2 border-b ${isKudos ? 'border-amber-200/60' : 'border-slate-100'}">
+        <div class="flex items-center gap-2 flex-wrap min-w-0">
           ${postSubtypeBadge}
           ${categoryBadge}
-          ${groupBadges}
         </div>
-        <div class="flex items-center gap-2">
-          ${isCompactSearch ? `
-            <button type="button" id="btn-expand-card-${item.id}" onclick="toggleSearchCardExpand(${item.id})" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-extrabold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition touch-target shrink-0">
-              <span>${isCardExpanded ? "▲ Collapse Card" : "▼ Expand Card"}</span>
-            </button>
-          ` : ""}
-        </div>
+        ${isCompactSearch ? `
+          <button type="button" id="btn-expand-card-${item.id}" onclick="toggleSearchCardExpand(${item.id})" class="card-expand-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-stone-100 hover:bg-indigo-50 text-stone-600 hover:text-indigo-700 border border-stone-200/80 transition shrink-0">
+            <span>${isCardExpanded ? "▲ Collapse Card" : "▼ Expand Card"}</span>
+          </button>
+        ` : ""}
       </div>
 
       ${compactSearchHtml}
@@ -2089,6 +2117,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
                 <span class="px-2">•</span>
                 <a href="${itemLink}" class="text-slate-500 hover:text-amber-700 transition">Direct Share Link ↗</a>
               </div>
+              ${postedInSpacesHtml}
             </div>
           ` : `
             <a href="/#/user/${item.author_id}" class="shrink-0">
@@ -2104,6 +2133,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
                 <span class="px-2">•</span>
                 <a href="${itemLink}" class="text-slate-400 hover:text-indigo-600 transition">Direct Share Link ↗</a>
               </div>
+              ${postedInSpacesHtml}
             </div>
           `}
         </div>
@@ -2245,6 +2275,10 @@ async function loadPlatformStats() {
       }
       if (elSpaces && res.stats.active_spaces !== undefined) {
         elSpaces.textContent = Number(res.stats.active_spaces).toLocaleString();
+      }
+      const elVols = document.getElementById("stat-active-volunteers");
+      if (elVols && res.stats.active_volunteers !== undefined) {
+        elVols.textContent = Number(res.stats.active_volunteers).toLocaleString();
       }
     }
   } catch (err) {
@@ -3041,11 +3075,11 @@ function handleKudosRecipientSearch(query) {
   }
 
   sugBox.innerHTML = matches.map(u => `
-    <div onclick="selectKudosRecipient(${u.id}, '${u.username.replace(/'/g, "\\'")}', '${(u.email || '').replace(/'/g, "\\'")}')" class="px-4 py-3 hover:bg-amber-50 cursor-pointer flex items-center space-x-3 transition">
-      <img src="${u.avatar_url}" alt="${u.username}" class="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0">
+    <div data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" data-uemail="${escapeHtml(u.email || '')}" onclick="selectKudosRecipient(Number(this.dataset.uid), this.dataset.uname, this.dataset.uemail)" class="px-4 py-3 hover:bg-amber-50 cursor-pointer flex items-center space-x-3 transition">
+      <img src="${escapeHtml(sanitizeSafeHttpUrl(u.avatar_url))}" alt="${escapeHtml(u.username)}" class="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0">
       <div class="truncate text-left flex-1">
-        <strong class="text-sm font-black text-slate-900 block truncate">${u.username}</strong>
-        ${u.email ? `<span class="text-xs font-semibold text-amber-700 block truncate">${u.email}</span>` : ""}
+        <strong class="text-sm font-black text-slate-900 block truncate">${escapeHtml(u.username)}</strong>
+        ${u.email ? `<span class="text-xs font-semibold text-amber-700 block truncate">${escapeHtml(u.email)}</span>` : ""}
       </div>
     </div>
   `).join("");
@@ -4267,23 +4301,23 @@ async function loadGroups(searchQuery = "") {
     }
 
     container.innerHTML = groups.map(g => `
-      <div class="bg-white p-7 sm:p-8 rounded-3xl border border-stone-200/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between space-y-6">
+      <div class="gd-surface-card p-6 sm:p-7 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between space-y-6">
         <div class="space-y-4">
           <div class="flex items-center space-x-4">
-            <img src="${g.icon_url}" alt="${g.name}" class="w-16 h-16 rounded-2xl object-cover border-2 border-emerald-500 shadow-sm">
+            <img src="${escapeHtml(sanitizeSafeHttpUrl(g.icon_url))}" alt="${escapeHtml(g.name)}" class="w-16 h-16 rounded-2xl object-cover border-2 border-teal-600/40 shadow-sm">
             <div>
-              <h3 class="text-2xl font-black text-stone-900 leading-tight">${g.name}</h3>
-              <span class="text-xs font-bold text-stone-400">👥 ${g.member_count} active members</span>
+              <h3 class="text-2xl font-black text-stone-900 leading-tight">${escapeHtml(g.name)}</h3>
+              <span class="text-xs font-bold text-stone-400">👥 ${Number(g.member_count || 0)} active members</span>
             </div>
           </div>
-          <p class="text-stone-600 font-medium text-base leading-relaxed">${g.description}</p>
+          <p class="text-stone-600 font-medium text-base leading-relaxed">${escapeHtml(g.description)}</p>
           <div class="flex flex-wrap gap-1.5 pt-1">
-            ${(g.themes || []).map(t => `<span class="px-3 py-1 bg-amber-50 text-amber-900 border border-amber-200/60 font-bold text-xs rounded-full">${t}</span>`).join("")}
+            ${(g.themes || []).map(t => `<span class="px-3 py-1 bg-amber-50 text-amber-900 border border-amber-200/60 font-bold text-xs rounded-full">${escapeHtml(t)}</span>`).join("")}
           </div>
         </div>
 
         <div class="pt-2 flex items-center justify-between gap-3">
-          <a href="/#/group/${g.id}" class="flex-1 py-3.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-black text-center rounded-full shadow-sm transition touch-target block">
+          <a href="/#/group/${Number(g.id)}" class="flex-1 py-3.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-black text-center rounded-full shadow-sm transition touch-target block">
             Enter Space ↗
           </a>
           ${g.is_joined ? `
@@ -4319,14 +4353,14 @@ async function loadGroupDetail(gid) {
       <div class="w-full bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 p-8 sm:p-10 rounded-3xl text-white shadow-2xl flex flex-col md:flex-row items-center justify-between gap-6 mb-8 text-left animate-fadeIn border-4 border-amber-300">
         <div class="space-y-2 max-w-2xl">
           <span class="px-4 py-1 bg-white/20 backdrop-blur font-black text-xs uppercase tracking-wider rounded-full border border-white/30 inline-block">💌 Special Community Invitation</span>
-          <h2 class="text-2xl sm:text-3xl font-black tracking-tight leading-tight">Accept Your Invitation to Join "${activeGroupData.name}"</h2>
+          <h2 class="text-2xl sm:text-3xl font-black tracking-tight leading-tight">Accept Your Invitation to Join "${escapeHtml(activeGroupData.name)}"</h2>
           <p class="text-emerald-100 font-medium text-sm sm:text-base leading-relaxed">You were specifically invited to become an active member of this space. Click below to accept your invitation and start participating!</p>
         </div>
         <div class="shrink-0 w-full md:w-auto text-center">
           ${!currentUser ? `
             <button onclick="openModal('modal-login')" class="w-full md:w-auto px-8 py-4 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-lg rounded-2xl shadow-xl transition touch-target hover:scale-105">🔑 Log In to Accept Invitation</button>
           ` : `
-            <button onclick="toggleGroupMembership(${gid}, 'join')" class="w-full md:w-auto px-8 py-4 bg-white hover:bg-amber-100 text-emerald-900 font-black text-lg rounded-2xl shadow-2xl transition touch-target hover:scale-105 flex items-center justify-center space-x-2"><span>✅</span><span>Accept Invitation & Become Member</span></button>
+            <button onclick="toggleGroupMembership(${Number(gid)}, 'join')" class="w-full md:w-auto px-8 py-4 bg-white hover:bg-amber-100 text-emerald-900 font-black text-lg rounded-2xl shadow-2xl transition touch-target hover:scale-105 flex items-center justify-center space-x-2"><span>✅</span><span>Accept Invitation & Become Member</span></button>
           `}
         </div>
       </div>
@@ -4337,15 +4371,15 @@ async function loadGroupDetail(gid) {
 
     headerContainer.innerHTML = inviteBannerHtml + `
       <div class="flex items-center space-x-6">
-        <img src="${activeGroupData.icon_url}" alt="${activeGroupData.name}" class="w-24 h-24 rounded-3xl object-cover border-4 border-teal-700 shadow-md">
+        <img src="${escapeHtml(sanitizeSafeHttpUrl(activeGroupData.icon_url))}" alt="${escapeHtml(activeGroupData.name)}" class="w-24 h-24 rounded-3xl object-cover border-4 border-teal-700 shadow-md">
         <div class="space-y-2">
           <div class="flex items-center space-x-3">
-            <h1 class="text-3xl sm:text-4xl font-black text-stone-900">${activeGroupData.name}</h1>
+            <h1 class="text-3xl sm:text-4xl font-black text-stone-900">${escapeHtml(activeGroupData.name)}</h1>
             ${(isGroupAdmin || isSiteAdmin) ? `<span class="px-3 py-1 bg-amber-500 text-white font-black text-xs rounded-full shadow-xs">Space Admin</span>` : ""}
           </div>
           <p class="text-stone-700 font-medium text-lg max-w-2xl break-words">${linkifyEscapedHtml(escapeHtml(activeGroupData.description))}</p>
           <div class="flex flex-wrap gap-2 pt-1">
-            ${(activeGroupData.themes || []).map(t => `<span class="px-3 py-1 bg-stone-200 text-stone-800 font-bold text-xs rounded-full">${t}</span>`).join("")}
+            ${(activeGroupData.themes || []).map(t => `<span class="px-3 py-1 bg-stone-200 text-stone-800 font-bold text-xs rounded-full">${escapeHtml(t)}</span>`).join("")}
           </div>
         </div>
       </div>
@@ -4432,13 +4466,47 @@ function switchGroupTab(tabName) {
     }
   }
 
-  if (tabName === "chat") renderGroupChatList();
+  if (tabName === "chat") {
+    syncSpaceChatExpandUI();
+    renderGroupChatList();
+  } else {
+    const headerCard = document.getElementById("group-detail-header");
+    if (headerCard) headerCard.classList.remove("hidden");
+  }
   if (tabName === "kudos") renderGroupKudos();
   if (tabName === "posts") renderGroupPosts();
   if (tabName === "events") renderGroupEvents();
   if (tabName === "roster") renderGroupRoster();
   if (tabName === "resources") renderGroupResources();
 }
+
+function syncSpaceChatExpandUI() {
+  const headerCard = document.getElementById("group-detail-header");
+  const expandBtn = document.getElementById("btn-group-chat-expand");
+  const chatBox = document.getElementById("gcontent-chat");
+  const isChatVisible = chatBox && !chatBox.classList.contains("hidden");
+  if (headerCard) {
+    if (isSpaceChatExpanded && isChatVisible) {
+      headerCard.classList.add("hidden");
+    } else {
+      headerCard.classList.remove("hidden");
+    }
+  }
+  if (expandBtn) {
+    expandBtn.textContent = isSpaceChatExpanded ? "⤡ Show Space Header" : "⤢ Expand Chat Area";
+    expandBtn.setAttribute("aria-expanded", isSpaceChatExpanded ? "true" : "false");
+  }
+}
+
+function toggleSpaceChatExpand(forceState = null) {
+  if (typeof forceState === "boolean") {
+    isSpaceChatExpanded = forceState;
+  } else {
+    isSpaceChatExpanded = !isSpaceChatExpanded;
+  }
+  syncSpaceChatExpandUI();
+}
+window.toggleSpaceChatExpand = toggleSpaceChatExpand;
 
 async function renderGroupKudos() {
   const container = document.getElementById("group-kudos-list");
@@ -4451,7 +4519,7 @@ async function renderGroupKudos() {
       banner.id = "group-kudos-creation-banner";
       parent.insertBefore(banner, container);
     }
-    const spaceName = activeGroupData ? activeGroupData.name : 'this space';
+    const spaceName = escapeHtml(activeGroupData ? activeGroupData.name : 'this space');
     banner.className = "bg-gradient-to-r from-amber-500/10 via-white to-amber-500/10 p-6 rounded-3xl border border-amber-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 mb-6";
     banner.innerHTML = `
       <div class="space-y-1 text-center sm:text-left">
@@ -4488,7 +4556,7 @@ async function renderGroupPosts() {
       banner.id = "group-posts-creation-banner";
       parent.insertBefore(banner, container);
     }
-    const spaceName = activeGroupData ? activeGroupData.name : 'this space';
+    const spaceName = escapeHtml(activeGroupData ? activeGroupData.name : 'this space');
     banner.className = "bg-gradient-to-r from-indigo-600/10 via-white to-indigo-600/10 p-6 rounded-3xl border border-indigo-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 mb-6";
     banner.innerHTML = `
       <div class="space-y-1 text-center sm:text-left">
@@ -4525,7 +4593,7 @@ async function renderGroupEvents() {
       banner.id = "group-events-creation-banner";
       parent.insertBefore(banner, container);
     }
-    const spaceName = activeGroupData ? activeGroupData.name : 'this space';
+    const spaceName = escapeHtml(activeGroupData ? activeGroupData.name : 'this space');
     banner.className = "bg-gradient-to-r from-rose-500/10 via-white to-amber-500/10 p-6 rounded-3xl border border-rose-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 mb-6";
     banner.innerHTML = `
       <div class="space-y-1 text-center sm:text-left">
@@ -4597,7 +4665,7 @@ function renderGroupChatList() {
       `<span class="font-bold text-indigo-700 bg-indigo-50 px-1 rounded">@$1</span>`
     );
     return `
-    <div class="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm flex items-start space-x-3.5">
+    <div class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-start space-x-3.5">
       <img src="${escapeHtml(m.author_avatar)}" alt="${escapeHtml(m.author_name)}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0">
       <div class="flex-1 min-w-0">
         <div class="flex justify-between items-baseline mb-1 gap-2">
@@ -4710,9 +4778,9 @@ function renderChatMentionSuggestions() {
           ? `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 shrink-0">Space Member</span>`
           : `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">Community</span>`);
     return `
-      <div onmousedown="event.preventDefault(); selectChatMention('${safeUsername}')" onclick="selectChatMention('${safeUsername}')" class="px-4 py-2.5 cursor-pointer flex items-center justify-between gap-3 transition ${isActive ? 'bg-indigo-50' : 'hover:bg-indigo-50/70'}">
+      <div data-username="${escapeHtml(u.username || '')}" onmousedown="event.preventDefault(); selectChatMention(this.dataset.username)" onclick="selectChatMention(this.dataset.username)" class="px-4 py-2.5 cursor-pointer flex items-center justify-between gap-3 transition ${isActive ? 'bg-indigo-50' : 'hover:bg-indigo-50/70'}">
         <div class="flex items-center space-x-3 min-w-0">
-          <img src="${escapeHtml(u.avatar_url)}" alt="${escapeHtml(u.username)}" class="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0">
+          <img src="${escapeHtml(sanitizeSafeHttpUrl(u.avatar_url))}" alt="${escapeHtml(u.username)}" class="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0">
           <div class="truncate text-left">
             <strong class="text-sm font-black text-slate-900 block truncate">@${escapeHtml(u.username)}</strong>
           </div>
@@ -5060,23 +5128,23 @@ async function renderGroupResources() {
   container.innerHTML = unifiedList.map((item, idx) => {
     window._attachmentCache[item.cacheKey] = item.url;
     const summary = formatResourceSummary(item);
-    const descHtml = summary ? `<p class="text-stone-600 font-medium text-sm pt-1 line-clamp-2 leading-relaxed break-words">${summary}</p>` : "";
+    const descHtml = summary ? `<p class="text-stone-600 font-medium text-sm pt-1 line-clamp-2 leading-relaxed break-words">${escapeHtml(summary)}</p>` : "";
     const badgeStyle = item.isAdmin
       ? "bg-teal-50 text-teal-800 border-teal-200"
       : "bg-indigo-50 text-indigo-700 border-indigo-200";
 
     return `
-    <div class="bg-white p-6 sm:p-7 rounded-3xl border-2 border-stone-200 shadow-sm space-y-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div class="gd-surface-card p-6 sm:p-7 space-y-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div class="space-y-2 flex-1 min-w-0">
         <div class="flex items-center gap-2 flex-wrap">
-          <span class="px-3.5 py-1 font-black text-xs rounded-full border ${badgeStyle}">${item.theme}</span>
-          <span class="text-xs font-bold text-stone-400">${item.meta}</span>
+          <span class="px-3.5 py-1 font-black text-xs rounded-full border ${badgeStyle}">${escapeHtml(item.theme)}</span>
+          <span class="text-xs font-bold text-stone-400">${escapeHtml(item.meta)}</span>
         </div>
-        <h4 class="text-xl font-black text-stone-900 break-words">${item.title}</h4>
+        <h4 class="text-xl font-black text-stone-900 break-words">${escapeHtml(item.title)}</h4>
         ${descHtml}
       </div>
       <div class="flex-shrink-0">
-        <button type="button" onclick="window.openAttachment(window._attachmentCache[\"${item.cacheKey}\"], \"${item.filename}\")" class="w-full sm:w-auto px-6 py-3.5 bg-stone-100 hover:bg-stone-200 text-stone-900 font-black text-center rounded-2xl border-2 border-stone-300 transition block touch-target">
+        <button type="button" data-cache-key="${escapeHtml(item.cacheKey)}" data-filename="${escapeHtml(item.filename)}" onclick="window.openAttachment(window._attachmentCache[this.dataset.cacheKey], this.dataset.filename)" class="w-full sm:w-auto px-6 py-3.5 bg-stone-100 hover:bg-stone-200 text-stone-900 font-black text-center rounded-2xl border border-stone-300 transition block touch-target">
           ${formatAttachmentLabel(item.url, 0, 1)}
         </button>
       </div>
@@ -5142,7 +5210,7 @@ function renderGroupRoster() {
       } else {
         adminToggleBtn = `<button onclick="event.preventDefault(); event.stopPropagation(); toggleMemberRole(${activeGroupData.id}, ${m.id}, 1)" class="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs rounded-xl transition">Promote to Admin</button>`;
       }
-      kickMemberBtn = `<button onclick="event.preventDefault(); event.stopPropagation(); kickGroupMember(${activeGroupData.id}, ${m.id}, '${m.username}')" class="px-3 py-1.5 bg-stone-100 hover:bg-red-600 text-stone-700 hover:text-white font-bold text-xs rounded-xl transition">🚫 Kick/Ban</button>`;
+      kickMemberBtn = `<button data-uname="${escapeHtml(m.username || '')}" onclick="event.preventDefault(); event.stopPropagation(); kickGroupMember(${Number(activeGroupData.id)}, ${Number(m.id)}, this.dataset.uname)" class="px-3 py-1.5 bg-stone-100 hover:bg-red-600 text-stone-700 hover:text-white font-bold text-xs rounded-xl transition">🚫 Kick/Ban</button>`;
     }
 
     let roleBadgeHtml = `<span class="text-xs bg-teal-100 text-teal-800 px-2.5 py-0.5 rounded-full font-black shrink-0">Member</span>`;
@@ -5152,16 +5220,16 @@ function renderGroupRoster() {
     const selfBadgeHtml = isSelf ? `<span class="text-[11px] bg-stone-200 text-stone-700 px-2 py-0.5 rounded-full font-bold shrink-0">You</span>` : "";
 
     return `
-    <div class="bg-white p-5 rounded-2xl border-2 ${isEffectiveAdmin ? "border-amber-200" : "border-stone-200"} shadow-sm flex flex-col justify-between gap-3 hover:border-amber-500 transition">
-      <a href="/#/user/${m.id}" class="flex items-start space-x-3.5 min-w-0">
-        <img src="${m.avatar_url}" alt="${m.username}" class="w-14 h-14 rounded-full object-cover border-2 ${isEffectiveAdmin ? "border-amber-500" : "border-stone-300"} shrink-0">
+    <div class="gd-surface-card p-5 border ${isEffectiveAdmin ? "border-amber-200" : "border-stone-200"} flex flex-col justify-between gap-3 hover:border-teal-500 transition">
+      <a href="/#/user/${Number(m.id)}" class="flex items-start space-x-3.5 min-w-0">
+        <img src="${escapeHtml(sanitizeSafeHttpUrl(m.avatar_url))}" alt="${escapeHtml(m.username)}" class="w-14 h-14 rounded-full object-cover border-2 ${isEffectiveAdmin ? "border-amber-500" : "border-stone-300"} shrink-0">
         <div class="text-left flex-1 min-w-0">
           <div class="font-black text-base text-stone-900 flex flex-wrap items-center gap-1.5 leading-snug">
-            <span class="truncate max-w-full">${m.username}</span>
+            <span class="truncate max-w-full">${escapeHtml(m.username)}</span>
             ${roleBadgeHtml}
             ${selfBadgeHtml}
           </div>
-          <p class="text-xs font-medium text-stone-500 line-clamp-2 pt-1">${m.bio || "Community member"}</p>
+          <p class="text-xs font-medium text-stone-500 line-clamp-2 pt-1">${escapeHtml(m.bio || "Community member")}</p>
         </div>
       </a>
       ${(adminToggleBtn || kickMemberBtn) ? `<div class="pt-2.5 border-t border-stone-100 flex flex-wrap items-center justify-end gap-2">${adminToggleBtn}${kickMemberBtn}</div>` : ""}
@@ -5442,7 +5510,7 @@ async function loadUserProfile(targetId) {
 
     const unameEl = document.getElementById("prof-username");
     if (unameEl) {
-      unameEl.innerHTML = `${u.username || ""} ${u.is_banned === 1 ? '<span class="ml-2 px-3 py-1 bg-red-600 text-white text-xs font-black rounded-full uppercase">🚫 Suspended</span>' : ''}`;
+      unameEl.innerHTML = `${escapeHtml(u.username || "")} ${u.is_banned === 1 ? '<span class="ml-2 px-3 py-1 bg-red-600 text-white text-xs font-black rounded-full uppercase">🚫 Suspended</span>' : ''}`;
     }
 
     const emailEl = document.getElementById("prof-email");
@@ -5478,12 +5546,14 @@ async function loadUserProfile(targetId) {
         }
         actionsBox.innerHTML = `
           <div class="flex flex-wrap gap-3 items-center">
-            <button onclick="openModal('modal-kudos'); presetKudosRecipient(${u.id}, '${safeName}', '${safeEmail}')" class="px-8 py-4 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-white font-black text-lg rounded-2xl shadow-lg shadow-amber-500/30 transition touch-target flex items-center space-x-2">
-              <span>🌟 Give Kudos to ${u.username}</span>
+            <button data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" data-uemail="${escapeHtml(u.email || '')}" onclick="openModal('modal-kudos'); presetKudosRecipient(Number(this.dataset.uid), this.dataset.uname, this.dataset.uemail)" class="px-8 py-4 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-white font-black text-lg rounded-2xl shadow-lg shadow-amber-500/30 transition touch-target flex items-center space-x-2">
+              <span id="prof-give-kudos-action-label"></span>
             </button>
             ${adminBanBtn}
           </div>
         `;
+        const kudosLabelEl = document.getElementById("prof-give-kudos-action-label");
+        if (kudosLabelEl) kudosLabelEl.textContent = `🌟 Give Kudos to ${u.username}`;
       } else {
         actionsBox.classList.add("hidden");
         actionsBox.innerHTML = "";
@@ -5502,6 +5572,60 @@ async function loadUserProfile(targetId) {
     setEl("stat-unique-givers", s.unique_kudos_givers ?? s.unique_givers ?? 0);
     setEl("stat-posts-authored", s.posts_authored ?? 0);
     setEl("stat-avg-reactions", s.avg_reactions_per_post ?? s.avg_reactions ?? 0.0);
+
+    // Render Profile Volunteer Status / Ways I Can Help Card
+    const volBox = document.getElementById("prof-volunteer-section");
+    if (volBox) {
+      const vp = data.volunteer_profile;
+      const isSelf = Boolean(currentUser && currentUser.id === u.id);
+      if (vp && Number(vp.is_active) === 1) {
+        const catsHtml = (vp.help_categories || [])
+          .map(c => `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">${escapeHtml(c)}</span>`)
+          .join("");
+        const modeBadges = [
+          Number(vp.remote_ok) === 1 ? `<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-stone-100 text-stone-700">💻 Remote / Virtual</span>` : "",
+          Number(vp.in_person_ok) === 1 ? `<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-stone-100 text-stone-700">📍 In-Person</span>` : ""
+        ].filter(Boolean).join("");
+        const actionBtn = isSelf
+          ? `<button type="button" onclick="openVolunteerProfileModal()" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm transition touch-target">✏️ Edit Volunteer Listing</button>`
+          : `<button type="button" onclick="openVolunteerConnectModal(${Number(u.id)})" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm transition touch-target">💬 Connect with ${escapeHtml(u.username)}</button>`;
+        volBox.classList.remove("hidden");
+        volBox.innerHTML = `
+          <div class="volunteer-card p-6 sm:p-7 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-stone-100 pb-4">
+              <div class="space-y-1">
+                <span class="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-teal-700">🤝 Active Community Volunteer</span>
+                <h2 class="text-xl sm:text-2xl font-black text-stone-900">${escapeHtml(vp.headline || "Available to Help")}</h2>
+              </div>
+              <div class="shrink-0">${actionBtn}</div>
+            </div>
+            <div class="flex flex-wrap gap-2">${catsHtml}</div>
+            <p class="text-stone-700 text-sm sm:text-base leading-relaxed">${escapeHtml(vp.skills_summary || "")}</p>
+            <div class="flex flex-wrap items-center gap-3 text-xs font-bold text-stone-600 pt-1">
+              ${vp.availability ? `<span>🕒 ${escapeHtml(vp.availability)}</span>` : ""}
+              ${vp.location_area ? `<span>📌 ${escapeHtml(vp.location_area)}</span>` : ""}
+              ${modeBadges}
+            </div>
+          </div>
+        `;
+      } else if (isSelf) {
+        volBox.classList.remove("hidden");
+        volBox.innerHTML = `
+          <div class="gd-surface-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-teal-200/80 bg-teal-50/30">
+            <div class="space-y-1">
+              <h2 class="text-lg font-black text-stone-900">🤝 Want to lend a hand in your community?</h2>
+              <p class="text-sm text-stone-600 font-medium">${vp ? "Your volunteer listing is currently paused." : "List the ways you can help (tutoring, errands, tech help, peer listening, and more) so neighbors can find and connect with you."}</p>
+            </div>
+            <button type="button" onclick="openVolunteerProfileModal()" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm transition shrink-0 touch-target">
+              ${vp ? "Resume / Edit Volunteer Listing" : "List Yourself as a Volunteer →"}
+            </button>
+          </div>
+        `;
+      } else {
+        volBox.classList.add("hidden");
+        volBox.innerHTML = "";
+      }
+    }
 
     const bannerHeading = document.getElementById("prof-banner-heading");
     if (bannerHeading) {
@@ -6160,11 +6284,11 @@ function handleInviteAutocomplete(query) {
   }
 
   sugBox.innerHTML = matches.map(u => `
-    <div onclick="selectInviteMember('${(u.email || u.username).replace(/'/g, "\\'")}')" class="px-4 py-3 hover:bg-indigo-50/80 cursor-pointer flex items-center space-x-3 transition">
-      <img src="${u.avatar_url}" alt="${u.username}" class="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0">
+    <div data-invite="${escapeHtml(u.email || u.username || '')}" onclick="selectInviteMember(this.dataset.invite)" class="px-4 py-3 hover:bg-indigo-50/80 cursor-pointer flex items-center space-x-3 transition">
+      <img src="${escapeHtml(sanitizeSafeHttpUrl(u.avatar_url))}" alt="${escapeHtml(u.username)}" class="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0">
       <div class="truncate text-left flex-1">
-        <strong class="text-sm font-black text-slate-900 block truncate">${u.username}</strong>
-        ${u.email ? `<span class="text-xs font-semibold text-indigo-600 block truncate">${u.email}</span>` : ""}
+        <strong class="text-sm font-black text-slate-900 block truncate">${escapeHtml(u.username)}</strong>
+        ${u.email ? `<span class="text-xs font-semibold text-indigo-600 block truncate">${escapeHtml(u.email)}</span>` : ""}
       </div>
     </div>
   `).join("");
@@ -6304,7 +6428,7 @@ function updateSiteInviteEmailPreview() {
           ${valid.map(em => `
             <span class="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100/80 text-emerald-950 border border-emerald-300">
               <span>✉️ ${escapeHtml(em)}</span>
-              <button type="button" onclick="removeSiteInviteEmailChip('${escapeHtml(em).replace(/'/g, "\\'")}')" class="text-emerald-700 hover:text-red-600 font-black ml-1" title="Remove">×</button>
+              <button type="button" data-email="${escapeHtml(em)}" onclick="removeSiteInviteEmailChip(this.dataset.email)" class="text-emerald-700 hover:text-red-600 font-black ml-1" title="Remove">×</button>
             </span>
           `).join("")}
         </div>
@@ -6470,15 +6594,15 @@ async function checkPendingInvitations() {
           ${invites.map(inv => `
             <div class="bg-slate-900/40 backdrop-blur-md p-4 sm:p-5 rounded-2xl border border-white/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div class="flex items-center space-x-4 text-left flex-1">
-                <img src="${inv.group_icon || 'https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=200&q=80'}" alt="${inv.group_name}" class="w-14 h-14 rounded-2xl object-cover border-2 border-white shadow shrink-0">
+                <img src="${escapeHtml(sanitizeSafeHttpUrl(inv.group_icon, 'https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=200&q=80'))}" alt="${escapeHtml(inv.group_name)}" class="w-14 h-14 rounded-2xl object-cover border-2 border-white shadow shrink-0">
                 <div>
-                  <h4 class="font-black text-lg sm:text-xl text-white leading-snug">${inv.group_name}</h4>
-                  <p class="text-xs sm:text-sm text-amber-100 font-medium pt-0.5">Invited by <strong class="text-white underline">${inv.sender_name}</strong>${inv.message ? ` — "${inv.message}"` : ''}</p>
+                  <h4 class="font-black text-lg sm:text-xl text-white leading-snug">${escapeHtml(inv.group_name)}</h4>
+                  <p class="text-xs sm:text-sm text-amber-100 font-medium pt-0.5">Invited by <strong class="text-white underline">${escapeHtml(inv.sender_name)}</strong>${inv.message ? ` — "${escapeHtml(inv.message)}"` : ''}</p>
                 </div>
               </div>
               <div class="flex items-center space-x-2.5 shrink-0 w-full sm:w-auto justify-end pt-2 sm:pt-0">
-                <button onclick="respondGroupInvite(${inv.invite_id}, 'reject')" class="px-5 py-3 bg-black/30 hover:bg-black/50 text-white font-bold text-xs sm:text-sm rounded-xl transition touch-target">Decline</button>
-                <button onclick="respondGroupInvite(${inv.invite_id}, 'accept')" class="px-6 py-3 bg-white hover:bg-amber-100 text-slate-900 font-black text-xs sm:text-sm rounded-xl shadow-lg transition hover:scale-105 touch-target flex items-center space-x-1.5"><span>✅</span><span>Accept & Join</span></button>
+                <button onclick="respondGroupInvite(${Number(inv.invite_id)}, 'reject')" class="px-5 py-3 bg-black/30 hover:bg-black/50 text-white font-bold text-xs sm:text-sm rounded-xl transition touch-target">Decline</button>
+                <button onclick="respondGroupInvite(${Number(inv.invite_id)}, 'accept')" class="px-6 py-3 bg-white hover:bg-amber-100 text-slate-900 font-black text-xs sm:text-sm rounded-xl shadow-lg transition hover:scale-105 touch-target flex items-center space-x-1.5"><span>✅</span><span>Accept & Join</span></button>
               </div>
             </div>
           `).join("")}
@@ -6602,26 +6726,26 @@ async function filterLandingByGroup(gid) {
       }
     }
     if (group) {
-      const iconUrl = group.icon_url || "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=150&auto=format&fit=crop&q=80";
+      const iconUrl = sanitizeSafeHttpUrl(group.icon_url, "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=150&auto=format&fit=crop&q=80");
       const memberCount = group.member_count !== undefined ? group.member_count : (group.roster ? group.roster.length : (group.members ? group.members.length : 0));
-      const themesHtml = (group.themes || []).map(t => `<span class="px-3 py-1 bg-teal-950/60 text-teal-200 font-bold text-xs rounded-full border border-teal-700/50">${t}</span>`).join("");
+      const themesHtml = (group.themes || []).map(t => `<span class="px-3 py-1 bg-teal-950/60 text-teal-200 font-bold text-xs rounded-full border border-teal-700/50">${escapeHtml(t)}</span>`).join("");
       banner.innerHTML = `
         <div class="bg-gradient-to-r from-teal-900 via-teal-800 to-stone-900 p-6 sm:p-8 rounded-3xl text-white shadow-xl flex flex-col md:flex-row items-center justify-between gap-6 border-2 border-teal-600/50">
           <div class="flex items-center space-x-5 max-w-2xl">
-            <img src="${iconUrl}" alt="${group.name || ''}" class="w-20 h-20 rounded-2xl object-cover border-2 border-teal-400 shadow-md shrink-0">
+            <img src="${escapeHtml(iconUrl)}" alt="${escapeHtml(group.name || '')}" class="w-20 h-20 rounded-2xl object-cover border-2 border-teal-400 shadow-md shrink-0">
             <div class="space-y-2">
               <div class="flex items-baseline space-x-3">
-                <h3 class="text-2xl sm:text-3xl font-black tracking-tight">${group.name || ''}</h3>
-                <span class="text-xs font-bold text-teal-200">👥 ${memberCount} active members</span>
+                <h3 class="text-2xl sm:text-3xl font-black tracking-tight">${escapeHtml(group.name || '')}</h3>
+                <span class="text-xs font-bold text-teal-200">👥 ${Number(memberCount || 0)} active members</span>
               </div>
-              <p class="text-teal-50 font-medium text-sm sm:text-base leading-relaxed">${group.description || ''}</p>
+              <p class="text-teal-50 font-medium text-sm sm:text-base leading-relaxed">${escapeHtml(group.description || '')}</p>
               <div class="flex flex-wrap gap-1.5 pt-1">
                 ${themesHtml}
               </div>
             </div>
           </div>
           <div class="shrink-0 w-full md:w-auto text-center">
-            <button type="button" onclick="showView('view-group-detail'); activeGroupId = ${group.id || gid}; loadGroupDetail(${group.id || gid}); navigateTo('/group/${group.id || gid}');" class="w-full md:w-auto px-6 py-3.5 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black text-sm sm:text-base rounded-2xl shadow-lg transition touch-target flex items-center justify-center space-x-2">
+            <button type="button" onclick="showView('view-group-detail'); activeGroupId = ${Number(group.id || gid)}; loadGroupDetail(${Number(group.id || gid)}); navigateTo('/group/${Number(group.id || gid)}');" class="w-full md:w-auto px-6 py-3.5 bg-amber-500 hover:bg-amber-600 text-stone-950 font-black text-sm sm:text-base rounded-2xl shadow-lg transition touch-target flex items-center justify-center space-x-2">
               <span>Enter Full Space (Chat, Roster & Resources) ↗</span>
             </button>
           </div>
@@ -6813,7 +6937,7 @@ function formatAttachmentLabel(url, idx, totalCount, fallbackName) {
     if (displayed.length > 26) {
       displayed = displayed.slice(0, 23) + "...";
     }
-    return `${icon} ${prefix}${displayed} ↗`;
+    return `${icon} ${prefix}${escapeHtml(displayed)} ↗`;
   }
 
   // HTTP/HTTPS or relative URL or domain string
@@ -6854,47 +6978,73 @@ function formatAttachmentLabel(url, idx, totalCount, fallbackName) {
     icon = "📎";
   }
 
-  return `${icon} ${prefix}${extracted} ↗`;
+  return `${icon} ${prefix}${escapeHtml(extracted)} ↗`;
 }
 window.formatAttachmentLabel = formatAttachmentLabel;
 
+const SAFE_INLINE_MIMES = new Set(["application/pdf", "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "text/plain"]);
+
+function isSafeAttachmentUrlClient(strUrl) {
+  const norm = strUrl.replace(/[\x00-\x20]+/g, "").toLowerCase();
+  if (norm.startsWith("javascript:") || norm.startsWith("vbscript:") || norm.startsWith("file:")) {
+    showToast("⚠️ Blocked unsafe attachment link.");
+    return false;
+  }
+  if (norm.startsWith("data:")) {
+    const header = norm.split(",", 1)[0];
+    const m = header.slice(5).split(";", 1)[0].trim();
+    if (!m || m.includes("html") || m.includes("svg") || m.includes("script") || m === "text/xml" || m === "application/xml") {
+      showToast("⚠️ Active HTML/SVG attachments cannot be opened directly for security reasons.");
+      return false;
+    }
+    return true;
+  }
+  if (!/^https?:\/\//i.test(strUrl) && !strUrl.startsWith("/")) {
+    showToast("⚠️ Only http(s) links and verified file uploads can be opened.");
+    return false;
+  }
+  return true;
+}
+
+function triggerSafeBlobDownload(targetUrl, filename) {
+  const safeName = String(filename || "attachment").replace(/[^A-Za-z0-9._-]/g, "_") || "attachment";
+  const a = document.createElement("a");
+  a.href = targetUrl;
+  a.download = safeName;
+  a.rel = "noopener noreferrer";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 function openAttachment(url, filename) {
   if (!url) return;
-  let targetUrl = url;
+  const strUrl = String(url).trim();
+  if (!isSafeAttachmentUrlClient(strUrl)) return;
+  let targetUrl = strUrl;
+  let forceDownload = false;
   try {
-    const strUrl = String(url).trim();
     if (strUrl.toLowerCase().startsWith("data:")) {
       const commaIdx = strUrl.indexOf(",");
-      if (commaIdx !== -1) {
-        const header = strUrl.slice(0, commaIdx);
-        const base64Data = strUrl.slice(commaIdx + 1);
-        let mimeType = "application/octet-stream";
-        const mimeMatch = header.match(/^data:([^;,]+)/i);
-        if (mimeMatch && mimeMatch[1] && mimeMatch[1].trim()) {
-          mimeType = mimeMatch[1].trim();
-        }
-        if (/;base64/i.test(header) || header.toLowerCase().includes(";base64")) {
-          const cleanBase64 = base64Data.replace(/\s+/g, '');
-          const byteString = atob(cleanBase64);
-          const ab = new ArrayBuffer(byteString.length);
-          const ia = new Uint8Array(ab);
-          for (let i = 0; i < byteString.length; i++) {
-            ia[i] = byteString.charCodeAt(i);
-          }
-          const blob = new Blob([ab], { type: mimeType });
-          targetUrl = URL.createObjectURL(blob);
-        }
-      }
+      if (commaIdx === -1) return;
+      const header = strUrl.slice(0, commaIdx);
+      const base64Data = strUrl.slice(commaIdx + 1);
+      const mimeMatch = header.match(/^data:([^;,]+)/i);
+      const mimeType = (mimeMatch && mimeMatch[1]) ? mimeMatch[1].trim().toLowerCase() : "application/octet-stream";
+      if (/;base64/i.test(header)) {
+        const byteString = atob(base64Data.replace(/\s+/g, ""));
+        const ab = new ArrayBuffer(byteString.length);
+        const ia = new Uint8Array(ab);
+        for (let i = 0; i < byteString.length; i++) ia[i] = byteString.charCodeAt(i);
+        const isSafeInline = SAFE_INLINE_MIMES.has(mimeType);
+        forceDownload = !isSafeInline;
+        targetUrl = URL.createObjectURL(new Blob([ab], { type: isSafeInline ? mimeType : "application/octet-stream" }));
+      } else { return; }
     }
-  } catch (e) {
-    targetUrl = url;
-  }
-  const win = window.open(targetUrl, '_blank');
-  if (win) {
-    win.focus();
-  } else {
-    window.location.href = targetUrl;
-  }
+  } catch (e) { showToast("❌ Could not open attachment safely."); return; }
+  if (forceDownload) { triggerSafeBlobDownload(targetUrl, filename); return; }
+  const win = window.open(targetUrl, "_blank", "noopener,noreferrer");
+  if (win) { try { win.opener = null; win.focus(); } catch (_) {} } else { window.location.href = targetUrl; }
 }
 window.openAttachment = openAttachment;
 
@@ -7269,11 +7419,11 @@ function showCalendarDayEvents(dateStr) {
         <div class="bg-amber-50/70 p-5 rounded-2xl border border-amber-300 shadow-sm space-y-2 text-left">
           <div class="flex items-start justify-between">
             <div class="flex-1 pr-2">
-              <h4 class="font-black text-stone-900 text-base leading-snug">${ev.title}</h4>
-              ${ev.author_name ? `<span class="text-[11px] font-bold text-stone-500">By ${ev.author_name}</span>` : ""}
+              <h4 class="font-black text-stone-900 text-base leading-snug">${escapeHtml(ev.title)}</h4>
+              ${ev.author_name ? `<span class="text-[11px] font-bold text-stone-500">By ${escapeHtml(ev.author_name)}</span>` : ""}
             </div>
             <div class="flex items-center">
-              ${eventTime ? `<span class="px-2.5 py-1 bg-amber-500 text-white font-extrabold text-xs rounded-full shadow-xs whitespace-nowrap">${eventTime}</span>` : ""}
+              ${eventTime ? `<span class="px-2.5 py-1 bg-amber-500 text-white font-extrabold text-xs rounded-full shadow-xs whitespace-nowrap">${escapeHtml(eventTime)}</span>` : ""}
               ${actionsHtml}
             </div>
           </div>
@@ -7650,20 +7800,20 @@ function populateScrapePreviewModal(suggested_events) {
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <div>
             <label class="block text-[11px] font-bold text-stone-500 uppercase">Event Title</label>
-            <input type="text" id="scrape-title-${idx}" value="${ev.title || ''}" class="w-full px-2.5 py-1 rounded border border-stone-300 text-sm font-bold text-stone-900">
+            <input type="text" id="scrape-title-${idx}" value="${escapeHtml(ev.title || '')}" class="w-full px-2.5 py-1 rounded border border-stone-300 text-sm font-bold text-stone-900">
           </div>
           <div>
             <label class="block text-[11px] font-bold text-stone-500 uppercase">Date (YYYY-MM-DD)</label>
-            <input type="date" id="scrape-date-${idx}" value="${ev.event_date || ''}" class="w-full px-2.5 py-1 rounded border border-stone-300 text-sm font-bold text-stone-900">
+            <input type="date" id="scrape-date-${idx}" value="${escapeHtml(ev.event_date || '')}" class="w-full px-2.5 py-1 rounded border border-stone-300 text-sm font-bold text-stone-900">
           </div>
           <div>
             <label class="block text-[11px] font-bold text-stone-500 uppercase">Time</label>
-            <input type="text" id="scrape-time-${idx}" value="${ev.time || ''}" placeholder="10:00 AM" class="w-full px-2.5 py-1 rounded border border-stone-300 text-sm font-bold text-stone-900">
+            <input type="text" id="scrape-time-${idx}" value="${escapeHtml(ev.time || '')}" placeholder="10:00 AM" class="w-full px-2.5 py-1 rounded border border-stone-300 text-sm font-bold text-stone-900">
           </div>
         </div>
         <div>
           <label class="block text-[11px] font-bold text-stone-500 uppercase">Description</label>
-          <input type="text" id="scrape-desc-${idx}" value="${ev.description || ''}" class="w-full px-2.5 py-1 rounded border border-stone-300 text-sm text-stone-700">
+          <input type="text" id="scrape-desc-${idx}" value="${escapeHtml(ev.description || '')}" class="w-full px-2.5 py-1 rounded border border-stone-300 text-sm text-stone-700">
         </div>
       </div>
     </div>
@@ -7900,9 +8050,7 @@ async function loginWithPasskey() {
       body: formatted
     });
     
-    if (loginResult && loginResult.token) {
-      currentToken = loginResult.token;
-      localStorage.setItem("gd_token", currentToken);
+    if (loginResult && loginResult.user) {
       currentUser = loginResult.user;
       
       showToast("🎉 Logged in successfully with Passkey!");
@@ -8291,13 +8439,61 @@ function getDefaultChatWelcomeHtml() {
   return `
     <div class="flex items-start gap-2.5">
       <div class="w-7 h-7 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-black shrink-0 shadow-xs">💬</div>
-      <div class="bg-white border border-slate-200/90 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm text-slate-700 shadow-2xs max-w-3xl">
+      <div class="bg-white border border-slate-200/90 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm text-slate-700 shadow-2xs flex-1 w-full">
         <p class="font-bold text-slate-900">Ask anything about GoodDeeds.space!</p>
         <p class="text-xs text-slate-600 mt-0.5">Search Posts, Community Events, Community Resources, Kudos, Spaces, or contacts in natural language — and ask follow-up questions anytime.</p>
       </div>
     </div>
   `;
 }
+
+function syncChatAreaExpandUI(context) {
+  const ctx = context === "landing" ? "landing" : "feed";
+  const isChatMode = (ctx === "landing" ? landingSearchMode : feedSearchMode) === "chat";
+  const expanded = Boolean(isChatAreaExpanded[ctx]) && isChatMode;
+  const expandBtn = document.getElementById(`btn-${ctx}-chat-expand`);
+  const messagesEl = document.getElementById(`${ctx}-chat-messages`);
+  const topBanner = document.getElementById(ctx === "landing" ? "landing-hero-card" : "community-creation-bar");
+
+  if (expandBtn) {
+    if (isChatMode) {
+      expandBtn.classList.remove("hidden");
+      expandBtn.textContent = isChatAreaExpanded[ctx] ? "⤡ Compact Chat" : "⤢ Expand Chat";
+      expandBtn.setAttribute("aria-expanded", isChatAreaExpanded[ctx] ? "true" : "false");
+    } else {
+      expandBtn.classList.add("hidden");
+    }
+  }
+
+  if (messagesEl) {
+    if (expanded) {
+      messagesEl.classList.remove("max-h-[36rem]", "max-h-80");
+      messagesEl.classList.add("max-h-none");
+    } else {
+      messagesEl.classList.remove("max-h-none", "max-h-80");
+      messagesEl.classList.add("max-h-[36rem]");
+    }
+  }
+
+  if (topBanner) {
+    if (expanded) {
+      topBanner.classList.add("hidden");
+    } else {
+      topBanner.classList.remove("hidden");
+    }
+  }
+}
+
+function toggleChatAreaExpand(context, forceState = null) {
+  const ctx = context === "landing" ? "landing" : "feed";
+  if (typeof forceState === "boolean") {
+    isChatAreaExpanded[ctx] = forceState;
+  } else {
+    isChatAreaExpanded[ctx] = !isChatAreaExpanded[ctx];
+  }
+  syncChatAreaExpandUI(ctx);
+}
+window.toggleChatAreaExpand = toggleChatAreaExpand;
 
 function switchSearchMode(context, mode) {
   const ctx = context === "landing" ? "landing" : "feed";
@@ -8341,6 +8537,7 @@ function switchSearchMode(context, mode) {
       if (currentUser) scopeSel.classList.remove("hidden");
       else scopeSel.classList.add("hidden");
     }
+    syncChatAreaExpandUI(ctx);
     const chatInput = document.getElementById(`${ctx}-chat-input`);
     if (chatInput) {
       setTimeout(() => {
@@ -8364,6 +8561,7 @@ function switchSearchMode(context, mode) {
       resetBtn.textContent = "Reset Search";
     }
     if (scopeSel) scopeSel.classList.add("hidden");
+    syncChatAreaExpandUI(ctx);
 
     if (chatFilterActive[ctx]) {
       clearChatFeedFilter(ctx);
@@ -8531,6 +8729,16 @@ function renderChatMatchMiniCard(item) {
     return `<button type="button" onclick="window.openAttachment(window._attachmentCache['${cacheKey}'], 'attachment_${item.id}_${idx}')" class="chat-chip-btn px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold transition">${formatAttachmentLabel(u, idx, urls.length)}</button>`;
   }).join("");
 
+  const rawContent = String(item.content || "")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1")
+    .replace(/[*_`>#~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const contentSnippet = rawContent.length > 120 ? `${rawContent.slice(0, 117).trim()}...` : rawContent;
+  const snippetHtml = contentSnippet
+    ? `<p class="text-xs text-slate-600 line-clamp-1">${escapeHtml(contentSnippet)}</p>`
+    : "";
+
   return `
     <div class="bg-slate-50/90 hover:bg-slate-100/80 border border-slate-200/90 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 transition">
       <div class="min-w-0 flex-1 space-y-0.5">
@@ -8539,6 +8747,7 @@ function renderChatMatchMiniCard(item) {
           <a href="${itemHref}" class="font-extrabold text-xs sm:text-sm text-slate-900 hover:text-indigo-700 hover:underline truncate">${heading}</a>
           ${spacePills}
         </div>
+        ${snippetHtml}
         <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-semibold">
           ${!isKudos && item.event_date ? `<span class="text-rose-700 font-bold">📅 ${escapeHtml(item.event_date)}${item.event_time ? ` • ${escapeHtml(item.event_time)}` : ""}</span>` : ""}
           ${!isKudos && item.contact_info ? `<span>📇 ${escapeHtml(item.contact_info)}</span>` : ""}
@@ -8587,8 +8796,9 @@ async function submitChatSearch(event, context, presetMessage = null) {
   if (submitBtn) submitBtn.disabled = true;
 
   // Append user bubble
+  const userBubbleId = `chat-user-${ctx}-${Date.now()}`;
   const userBubbleHtml = `
-    <div class="flex justify-end">
+    <div id="${userBubbleId}" class="flex justify-end">
       <div class="bg-indigo-600 text-white rounded-2xl rounded-tr-sm px-3.5 py-2 text-sm font-semibold shadow-xs max-w-xl break-words">
         ${escapeHtml(rawMessage)}
       </div>
@@ -8633,7 +8843,7 @@ async function submitChatSearch(event, context, presetMessage = null) {
       : `<span class="text-[10px] font-extrabold uppercase tracking-wider text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">🧭 Smart Community Search</span>`;
 
     const miniCardsHtml = matchedItems.length > 0
-      ? `<div class="space-y-1.5 pt-2 border-t border-slate-100">${matchedItems.slice(0, 4).map(renderChatMatchMiniCard).join("")}</div>`
+      ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-100">${matchedItems.slice(0, 4).map(renderChatMatchMiniCard).join("")}</div>`
       : "";
 
     const spacesHtml = matchedSpaces.length > 0
@@ -8654,16 +8864,21 @@ async function submitChatSearch(event, context, presetMessage = null) {
       `
       : "";
 
+    const rawAnswerText = String(res.answer || "Here is what I found in the community.");
+    const displayAnswerText = (res.engine !== "gemini_rag" && matchedItems.length > 0)
+      ? rawAnswerText.split("\n")[0]
+      : rawAnswerText;
+
     const assistantHtml = `
       <div class="flex items-start gap-2.5">
         <div class="w-7 h-7 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-black shrink-0 shadow-xs">💬</div>
-        <div class="bg-white border border-slate-200/90 rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-slate-800 shadow-2xs flex-1 max-w-3xl space-y-2">
+        <div class="bg-white border border-slate-200/90 rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-slate-800 shadow-2xs flex-1 w-full space-y-2">
           <div class="flex items-center justify-between gap-2">
             ${engineBadge}
             ${matchedItems.length > 0 ? `<span class="text-[11px] font-bold text-slate-400">Updated feed below (${matchedItems.length})</span>` : ""}
           </div>
           <div class="post-rich-content text-sm leading-relaxed text-slate-800">
-            ${renderFormattedPostContent(escapeHtml(res.answer || "Here is what I found in the community."))}
+            ${renderFormattedPostContent(escapeHtml(displayAnswerText))}
           </div>
           ${miniCardsHtml}
           ${spacesHtml}
@@ -8672,7 +8887,12 @@ async function submitChatSearch(event, context, presetMessage = null) {
       </div>
     `;
     messagesEl.insertAdjacentHTML("beforeend", assistantHtml);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    const userBubbleEl = document.getElementById(userBubbleId);
+    if (userBubbleEl) {
+      messagesEl.scrollTop = Math.max(0, userBubbleEl.offsetTop - messagesEl.offsetTop - 8);
+    } else {
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
 
     historyArr.push({ role: "user", content: rawMessage });
     historyArr.push({ role: "assistant", content: String(res.answer || "") });
@@ -8699,5 +8919,481 @@ async function submitChatSearch(event, context, presetMessage = null) {
   }
 }
 window.submitChatSearch = submitChatSearch;
+
+/* ================= SAFE URL HELPER & COMMUNITY VOLUNTEER DIRECTORY ================= */
+
+function sanitizeSafeHttpUrl(rawUrl, fallback = "") {
+  const s = String(rawUrl || "").trim();
+  if (!s) return fallback;
+  if (/^https?:\/\//i.test(s) || s.startsWith("/")) {
+    return s;
+  }
+  return fallback;
+}
+window.sanitizeSafeHttpUrl = sanitizeSafeHttpUrl;
+
+async function populateVolunteerSpaceDropdown() {
+  const sel = document.getElementById("volunteer-space-select");
+  if (!sel) return;
+  const prevVal = sel.value || "";
+  try {
+    const res = await apiFetch("/groups");
+    const groups = (res && Array.isArray(res.groups)) ? res.groups : [];
+    sel.innerHTML = `<option value="">All Community Spaces</option>` + groups.map(g =>
+      `<option value="${Number(g.id)}">${escapeHtml(g.name)}</option>`
+    ).join("");
+    if (prevVal) sel.value = prevVal;
+  } catch (_) {}
+}
+
+function renderVolunteerCategoryPills() {
+  const box = document.getElementById("volunteer-category-pills");
+  if (!box) return;
+  const cats = ["All", ...(volunteerCategoriesCache || [])];
+  box.innerHTML = cats.map(cat => {
+    const isSelected = cat.toLowerCase() === String(volunteerActiveCategory || "All").toLowerCase();
+    const cls = isSelected
+      ? "volunteer-cat-pill px-3 py-1 rounded-full text-xs font-extrabold bg-teal-700 text-white shadow-xs transition"
+      : "volunteer-cat-pill px-3 py-1 rounded-full text-xs font-bold bg-stone-100 hover:bg-teal-50 text-stone-700 hover:text-teal-900 border border-stone-200/80 transition";
+    return `<button type="button" data-vcat="${escapeHtml(cat)}" onclick="setVolunteerCategoryFilter(this.dataset.vcat)" class="${cls}">${escapeHtml(cat)}</button>`;
+  }).join("");
+}
+
+function setVolunteerCategoryFilter(cat) {
+  volunteerActiveCategory = cat || "All";
+  renderVolunteerCategoryPills();
+  loadVolunteersDirectory();
+}
+window.setVolunteerCategoryFilter = setVolunteerCategoryFilter;
+
+function setVolunteerModeFilter(mode) {
+  volunteerActiveMode = mode || "all";
+  document.querySelectorAll(".volunteer-mode-pill").forEach(btn => {
+    const active = btn.getAttribute("data-vmode") === volunteerActiveMode;
+    btn.className = active
+      ? "volunteer-mode-pill flex-1 px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-white text-teal-900 shadow-xs transition"
+      : "volunteer-mode-pill flex-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-stone-600 hover:text-stone-900 transition";
+  });
+  loadVolunteersDirectory();
+}
+window.setVolunteerModeFilter = setVolunteerModeFilter;
+
+function scheduleVolunteersSearch() {
+  if (volunteerSearchDebounceTimer) clearTimeout(volunteerSearchDebounceTimer);
+  volunteerSearchDebounceTimer = setTimeout(() => {
+    loadVolunteersDirectory();
+  }, 220);
+}
+window.scheduleVolunteersSearch = scheduleVolunteersSearch;
+
+async function loadVolunteersDirectory() {
+  const grid = document.getElementById("volunteers-grid");
+  const countBadge = document.getElementById("volunteers-count-badge");
+  const ctaLabel = document.getElementById("btn-open-volunteer-profile-label");
+  if (!grid) return;
+
+  populateVolunteerSpaceDropdown();
+
+  const qVal = (document.getElementById("volunteer-search-input")?.value || "").trim();
+  const spaceVal = (document.getElementById("volunteer-space-select")?.value || "").trim();
+  const params = new URLSearchParams();
+  if (qVal) params.set("q", qVal);
+  if (volunteerActiveCategory && volunteerActiveCategory !== "All") params.set("category", volunteerActiveCategory);
+  if (volunteerActiveMode && volunteerActiveMode !== "all") params.set("mode", volunteerActiveMode);
+  if (spaceVal) params.set("space_id", spaceVal);
+
+  try {
+    const qs = params.toString();
+    const res = await apiFetch(`/volunteers${qs ? `?${qs}` : ""}`);
+    const list = (res && Array.isArray(res.volunteers)) ? res.volunteers : [];
+    if (res && Array.isArray(res.categories) && res.categories.length > 0) {
+      volunteerCategoriesCache = res.categories;
+    }
+    volunteerDirectoryCache = list;
+    myVolunteerProfileCache = res ? (res.my_profile || null) : null;
+
+    renderVolunteerCategoryPills();
+
+    if (ctaLabel) {
+      ctaLabel.textContent = (myVolunteerProfileCache && Number(myVolunteerProfileCache.is_active) === 1)
+        ? "Edit My Volunteer Listing"
+        : "List Yourself as a Volunteer";
+    }
+    if (countBadge) {
+      countBadge.textContent = `${list.length} ${list.length === 1 ? "Volunteer" : "Volunteers"} Ready to Help`;
+    }
+
+    renderVolunteersGrid(list);
+
+    if (currentUser) {
+      loadMyVolunteerConnections();
+    } else {
+      const panel = document.getElementById("volunteer-connections-panel");
+      if (panel) panel.classList.add("hidden");
+    }
+  } catch (err) {
+    grid.innerHTML = `<div class="col-span-full text-center py-10 text-red-600 font-bold">Could not load volunteers: ${escapeHtml(err.message || "Please try again.")}</div>`;
+  }
+}
+window.loadVolunteersDirectory = loadVolunteersDirectory;
+
+function renderVolunteersGrid(list) {
+  const grid = document.getElementById("volunteers-grid");
+  if (!grid) return;
+  if (!list || list.length === 0) {
+    grid.innerHTML = `
+      <div class="col-span-full gd-surface-card p-10 text-center space-y-3">
+        <div class="text-4xl">🤝</div>
+        <h3 class="text-xl font-black text-stone-900">No Matching Volunteers Yet</h3>
+        <p class="text-sm text-stone-600 font-medium max-w-md mx-auto">Try clearing a filter or be the first neighbor to offer help in this area.</p>
+        <div class="flex flex-wrap justify-center gap-2.5 pt-2">
+          <button type="button" onclick="resetVolunteerFilters()" class="px-4 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-sm transition">Reset Filters</button>
+          <button type="button" onclick="openVolunteerProfileModal()" class="px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm transition">List Yourself as a Volunteer</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  grid.innerHTML = list.map(v => {
+    const safeAvatar = escapeHtml(sanitizeSafeHttpUrl(v.avatar_url, "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80"));
+    const isSelf = Boolean(currentUser && currentUser.id === v.user_id);
+    const catsHtml = (v.help_categories || []).map(c =>
+      `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200/80">${escapeHtml(c)}</span>`
+    ).join("");
+    const spacePills = (v.spaces || []).slice(0, 2).map(sp =>
+      `<a href="/#/group/${Number(sp.id)}" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-stone-100 hover:bg-stone-200 text-stone-700 transition truncate max-w-[160px]">${escapeHtml(sp.name)}</a>`
+    ).join("");
+    const modes = [];
+    if (Number(v.remote_ok) === 1) modes.push("💻 Remote");
+    if (Number(v.in_person_ok) === 1) modes.push("📍 In-Person");
+    const ctaHtml = isSelf
+      ? `<button type="button" onclick="openVolunteerProfileModal()" class="w-full py-2.5 px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-extrabold text-sm transition">✏️ Edit My Listing</button>`
+      : `<button type="button" onclick="openVolunteerConnectModal(${Number(v.user_id)})" class="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-xs transition">💬 Connect with ${escapeHtml(v.username)}</button>`;
+
+    return `
+      <article class="volunteer-card p-5 flex flex-col justify-between gap-4">
+        <div class="space-y-3.5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <a href="/#/user/${Number(v.user_id)}" class="shrink-0">
+                <img src="${safeAvatar}" alt="${escapeHtml(v.username)}" class="w-12 h-12 rounded-full object-cover border-2 border-teal-600/30 shadow-2xs">
+              </a>
+              <div class="min-w-0">
+                <a href="/#/user/${Number(v.user_id)}" class="font-black text-base text-stone-900 hover:text-teal-700 transition block truncate">${escapeHtml(v.username)}</a>
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-stone-500 mt-0.5">
+                  ${Number(v.kudos_count) > 0 ? `<span class="text-amber-700">🌟 ${Number(v.kudos_count)} Kudos</span>` : `<span>Community Member</span>`}
+                  ${modes.length ? `<span>• ${modes.join(" &amp; ")}</span>` : ""}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <h3 class="font-extrabold text-base text-stone-900 leading-snug">${escapeHtml(v.headline || "Available to Help")}</h3>
+            <p class="text-sm text-stone-600 leading-relaxed">${escapeHtml(v.skills_summary || "")}</p>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5">${catsHtml}</div>
+
+          <div class="space-y-1 text-xs font-semibold text-stone-600 pt-1 border-t border-stone-100">
+            ${v.availability ? `<div class="flex items-center gap-1.5"><span>🕒</span><span class="truncate">${escapeHtml(v.availability)}</span></div>` : ""}
+            ${v.location_area ? `<div class="flex items-center gap-1.5"><span>📌</span><span class="truncate">${escapeHtml(v.location_area)}</span></div>` : ""}
+            ${v.preferred_contact_note ? `<div class="text-[11px] text-stone-500 italic pt-0.5">“${escapeHtml(v.preferred_contact_note)}”</div>` : ""}
+          </div>
+
+          ${spacePills ? `<div class="flex flex-wrap gap-1.5 pt-0.5">${spacePills}</div>` : ""}
+        </div>
+
+        <div class="pt-1">
+          ${ctaHtml}
+        </div>
+      </article>
+    `;
+  }).join("");
+}
+
+function resetVolunteerFilters() {
+  const input = document.getElementById("volunteer-search-input");
+  if (input) input.value = "";
+  const spSel = document.getElementById("volunteer-space-select");
+  if (spSel) spSel.value = "";
+  volunteerActiveCategory = "All";
+  volunteerActiveMode = "all";
+  setVolunteerModeFilter("all");
+}
+window.resetVolunteerFilters = resetVolunteerFilters;
+
+async function loadMyVolunteerConnections() {
+  const panel = document.getElementById("volunteer-connections-panel");
+  const listEl = document.getElementById("volunteer-connections-list");
+  if (!panel || !listEl || !currentUser) return;
+  try {
+    const res = await apiFetch("/volunteers/me");
+    if (res && res.profile) {
+      myVolunteerProfileCache = res.profile;
+    }
+    const incoming = (res && Array.isArray(res.incoming_requests)) ? res.incoming_requests : [];
+    const outgoing = (res && Array.isArray(res.outgoing_requests)) ? res.outgoing_requests : [];
+    if (incoming.length === 0 && outgoing.length === 0) {
+      panel.classList.add("hidden");
+      return;
+    }
+    panel.classList.remove("hidden");
+    const statusPill = (st) => {
+      const s = String(st || "PENDING").toUpperCase();
+      if (s === "ACCEPTED") return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800">Accepted</span>`;
+      if (s === "COMPLETED") return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-teal-100 text-teal-900">Completed</span>`;
+      if (s === "DECLINED") return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-stone-200 text-stone-700">Declined</span>`;
+      return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-900">Pending</span>`;
+    };
+
+    const incomingHtml = incoming.map(c => `
+      <div class="p-4 rounded-2xl border border-teal-200/80 bg-teal-50/30 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-xs font-extrabold text-teal-900">📥 Request from <a href="/#/user/${Number(c.requester_user_id)}" class="underline">${escapeHtml(c.requester_name)}</a></div>
+          ${statusPill(c.status)}
+        </div>
+        <div class="text-xs font-bold text-stone-700">${escapeHtml(c.help_category || "Community Support")}</div>
+        <p class="text-xs text-stone-600 leading-relaxed">${escapeHtml(c.message)}</p>
+        ${c.preferred_reply ? `<p class="text-[11px] font-semibold text-stone-500">Reply preference: ${escapeHtml(c.preferred_reply)}</p>` : ""}
+        <div class="flex flex-wrap gap-2 pt-1">
+          ${c.status === "PENDING" ? `
+            <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'accept')" class="chat-chip-btn px-3 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs transition">✓ Accept</button>
+            <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'decline')" class="chat-chip-btn px-3 py-1 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-700 font-bold text-xs transition">Decline</button>
+          ` : ""}
+          ${c.status === "ACCEPTED" ? `
+            <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'complete')" class="chat-chip-btn px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs transition">🌟 Mark Completed</button>
+          ` : ""}
+        </div>
+      </div>
+    `).join("");
+
+    const outgoingHtml = outgoing.map(c => `
+      <div class="p-4 rounded-2xl border border-stone-200 bg-stone-50/60 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-xs font-extrabold text-stone-800">📤 Sent to <a href="/#/user/${Number(c.volunteer_user_id)}" class="underline">${escapeHtml(c.volunteer_name)}</a></div>
+          ${statusPill(c.status)}
+        </div>
+        <div class="text-xs font-bold text-stone-700">${escapeHtml(c.help_category || "Community Support")}</div>
+        <p class="text-xs text-stone-600 leading-relaxed">${escapeHtml(c.message)}</p>
+        ${c.status === "ACCEPTED" ? `
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'complete')" class="chat-chip-btn px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs transition">🌟 Mark Completed</button>
+          </div>
+        ` : ""}
+      </div>
+    `).join("");
+
+    listEl.innerHTML = incomingHtml + outgoingHtml;
+  } catch (_) {}
+}
+
+async function respondVolunteerConnection(connId, action) {
+  try {
+    await apiFetch(`/volunteers/connections/${Number(connId)}/respond`, {
+      method: "POST",
+      body: { action }
+    });
+    showToast("✅ Volunteer connection updated!");
+    loadMyVolunteerConnections();
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not update request."));
+  }
+}
+window.respondVolunteerConnection = respondVolunteerConnection;
+
+async function openVolunteerProfileModal() {
+  if (!currentUser) {
+    showToast("Please log in or sign up to list yourself as a volunteer.");
+    openModal("modal-login");
+    return;
+  }
+  try {
+    const res = await apiFetch("/volunteers/me");
+    if (res && Array.isArray(res.categories) && res.categories.length > 0) {
+      volunteerCategoriesCache = res.categories;
+    }
+    myVolunteerProfileCache = res ? (res.profile || null) : null;
+  } catch (_) {}
+
+  const p = myVolunteerProfileCache;
+  const titleEl = document.getElementById("vol-profile-modal-title");
+  if (titleEl) {
+    titleEl.textContent = p ? "🤝 Edit Your Volunteer Listing" : "🤝 List Yourself as a Volunteer";
+  }
+  const activeCb = document.getElementById("vol-input-active");
+  if (activeCb) activeCb.checked = p ? (Number(p.is_active) === 1) : true;
+  const headlineEl = document.getElementById("vol-input-headline");
+  if (headlineEl) headlineEl.value = p ? (p.headline || "") : "";
+  const summaryEl = document.getElementById("vol-input-summary");
+  if (summaryEl) summaryEl.value = p ? (p.skills_summary || "") : "";
+  const availEl = document.getElementById("vol-input-availability");
+  if (availEl) availEl.value = p ? (p.availability || "") : "";
+  const locEl = document.getElementById("vol-input-location");
+  if (locEl) locEl.value = p ? (p.location_area || "") : "";
+  const remoteCb = document.getElementById("vol-input-remote");
+  if (remoteCb) remoteCb.checked = p ? (Number(p.remote_ok) === 1) : true;
+  const inPersonCb = document.getElementById("vol-input-inperson");
+  if (inPersonCb) inPersonCb.checked = p ? (Number(p.in_person_ok) === 1) : true;
+  const noteEl = document.getElementById("vol-input-contact-note");
+  if (noteEl) noteEl.value = p ? (p.preferred_contact_note || "") : "";
+
+  const selectedSet = new Set((p && Array.isArray(p.help_categories)) ? p.help_categories.map(c => c.toLowerCase()) : []);
+  const catsBox = document.getElementById("vol-input-categories-box");
+  if (catsBox) {
+    catsBox.innerHTML = (volunteerCategoriesCache || []).map((cat, idx) => {
+      const checked = selectedSet.has(cat.toLowerCase()) ? "checked" : "";
+      return `
+        <label class="flex items-center gap-2.5 px-3 py-2 rounded-xl border border-stone-200 hover:border-teal-400 bg-stone-50/70 hover:bg-teal-50/40 cursor-pointer transition text-xs sm:text-sm font-bold text-stone-800">
+          <input type="checkbox" name="vol_category" value="${escapeHtml(cat)}" id="vol-cat-${idx}" ${checked} class="w-4 h-4 accent-teal-700 rounded">
+          <span>${escapeHtml(cat)}</span>
+        </label>
+      `;
+    }).join("");
+  }
+
+  openModal("modal-volunteer-profile");
+}
+window.openVolunteerProfileModal = openVolunteerProfileModal;
+
+async function handleVolunteerProfileSubmit(event) {
+  event.preventDefault();
+  const is_active = Boolean(document.getElementById("vol-input-active")?.checked);
+  const headline = (document.getElementById("vol-input-headline")?.value || "").trim();
+  const skills_summary = (document.getElementById("vol-input-summary")?.value || "").trim();
+  const availability = (document.getElementById("vol-input-availability")?.value || "").trim();
+  const location_area = (document.getElementById("vol-input-location")?.value || "").trim();
+  const remote_ok = Boolean(document.getElementById("vol-input-remote")?.checked);
+  const in_person_ok = Boolean(document.getElementById("vol-input-inperson")?.checked);
+  const preferred_contact_note = (document.getElementById("vol-input-contact-note")?.value || "").trim();
+  const help_categories = Array.from(document.querySelectorAll('input[name="vol_category"]:checked')).map(el => el.value);
+
+  const btn = document.getElementById("btn-save-volunteer-profile");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("/volunteers/me", {
+      method: "PUT",
+      body: {
+        is_active,
+        headline,
+        help_categories,
+        skills_summary,
+        availability,
+        location_area,
+        remote_ok,
+        in_person_ok,
+        preferred_contact_note
+      }
+    });
+    myVolunteerProfileCache = res.profile || null;
+    closeModal("modal-volunteer-profile");
+    showToast(is_active ? "🤝 Your volunteer listing is live!" : "⏸️ Your volunteer listing has been paused.");
+    if (window.location.hash.startsWith("#/volunteers")) {
+      loadVolunteersDirectory();
+    } else if (window.location.hash.startsWith("#/profile") || window.location.hash.startsWith("#/user/")) {
+      loadUserProfile(currentUser.id);
+    } else {
+      navigateTo("/volunteers");
+    }
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not save volunteer listing."));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+window.handleVolunteerProfileSubmit = handleVolunteerProfileSubmit;
+
+async function openVolunteerConnectModal(volunteerUserId) {
+  if (!currentUser) {
+    showToast("Please log in to connect with community volunteers.");
+    openModal("modal-login");
+    return;
+  }
+  const targetId = Number(volunteerUserId);
+  let vol = volunteerDirectoryCache.find(v => Number(v.user_id) === targetId);
+  if (!vol) {
+    try {
+      const data = await apiFetch(`/users/${targetId}`);
+      if (data && data.user && data.volunteer_profile) {
+        vol = {
+          user_id: data.user.id,
+          username: data.user.username,
+          avatar_url: data.user.avatar_url,
+          headline: data.volunteer_profile.headline,
+          help_categories: data.volunteer_profile.help_categories || [],
+          availability: data.volunteer_profile.availability || ""
+        };
+      }
+    } catch (_) {}
+  }
+  if (!vol) {
+    showToast("❌ Could not load volunteer details.");
+    return;
+  }
+
+  document.getElementById("vol-connect-target-id").value = String(vol.user_id);
+  const titleEl = document.getElementById("vol-connect-modal-title");
+  if (titleEl) titleEl.textContent = `💬 Connect with ${vol.username}`;
+
+  const previewEl = document.getElementById("vol-connect-target-preview");
+  if (previewEl) {
+    const safeAvatar = escapeHtml(sanitizeSafeHttpUrl(vol.avatar_url, "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80"));
+    previewEl.innerHTML = `
+      <img src="${safeAvatar}" alt="${escapeHtml(vol.username)}" class="w-11 h-11 rounded-full object-cover border border-teal-300 shrink-0">
+      <div class="min-w-0">
+        <div class="font-black text-sm text-stone-900 truncate">${escapeHtml(vol.username)}</div>
+        <div class="text-xs font-semibold text-stone-600 truncate">${escapeHtml(vol.headline || "Community Volunteer")}</div>
+      </div>
+    `;
+  }
+
+  const catSel = document.getElementById("vol-connect-category");
+  if (catSel) {
+    const cats = (vol.help_categories && vol.help_categories.length > 0)
+      ? vol.help_categories
+      : ["Community Support"];
+    catSel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+  }
+  const msgEl = document.getElementById("vol-connect-message");
+  if (msgEl) msgEl.value = "";
+  const repEl = document.getElementById("vol-connect-reply");
+  if (repEl) repEl.value = "";
+
+  openModal("modal-volunteer-connect");
+}
+window.openVolunteerConnectModal = openVolunteerConnectModal;
+
+async function handleVolunteerConnectSubmit(event) {
+  event.preventDefault();
+  const targetId = Number(document.getElementById("vol-connect-target-id")?.value);
+  const help_category = (document.getElementById("vol-connect-category")?.value || "").trim();
+  const message = (document.getElementById("vol-connect-message")?.value || "").trim();
+  const preferred_reply = (document.getElementById("vol-connect-reply")?.value || "").trim();
+  if (!targetId || !message) {
+    showToast("❌ Please enter a short message first.");
+    return;
+  }
+
+  const btn = document.getElementById("btn-submit-volunteer-connect");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch(`/volunteers/${targetId}/connect`, {
+      method: "POST",
+      body: { help_category, message, preferred_reply }
+    });
+    closeModal("modal-volunteer-connect");
+    showToast(`🤝 ${res.message || "Connection request sent!"}`);
+    if (window.location.hash.startsWith("#/volunteers")) {
+      loadMyVolunteerConnections();
+    }
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not send volunteer connection request."));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+window.handleVolunteerConnectSubmit = handleVolunteerConnectSubmit;
+
 
 

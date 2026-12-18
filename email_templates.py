@@ -97,26 +97,29 @@ def get_public_base_url(headers=None) -> str:
     Resolves the canonical public base URL for clickable links inside emails.
     Priority:
       1. PUBLIC_BASE_URL / APP_BASE_URL environment variable (e.g. 'https://gooddeeds.space')
-      2. Origin or X-Forwarded-Proto + Host request headers
-      3. RENDER_EXTERNAL_URL (auto-injected by Render on production/staging services)
+      2. RENDER_EXTERNAL_URL (auto-injected by Render on production/staging services)
+      3. Validated Origin or X-Forwarded-Proto + Host request headers (strict scheme://netloc only)
       4. 'http://localhost:8080' local development fallback
     """
     env_url = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("APP_BASE_URL") or "").strip().rstrip("/")
     if env_url:
         return env_url
+    render_url = (os.environ.get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if render_url:
+        return render_url
     if headers and hasattr(headers, "get"):
         origin = (headers.get("Origin") or headers.get("origin") or "").strip().rstrip("/")
         if origin.startswith("http://") or origin.startswith("https://"):
-            return origin
+            from urllib.parse import urlparse as _urlparse
+            p = _urlparse(origin)
+            if p.scheme in ("http", "https") and p.netloc:
+                return f"{p.scheme}://{p.netloc}"
         host = (headers.get("Host") or headers.get("host") or "").strip()
         if host:
             proto = (headers.get("X-Forwarded-Proto") or headers.get("x-forwarded-proto") or "").strip().lower()
             if proto not in ("http", "https"):
                 proto = "http" if ("localhost" in host or host.startswith("127.")) else "https"
             return f"{proto}://{host}".rstrip("/")
-    render_url = (os.environ.get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
-    if render_url:
-        return render_url
     return "http://localhost:8080"
 
 
@@ -1410,6 +1413,102 @@ def build_test_diagnostic_email(
     return {
         "template_key": "live_diagnostic",
         "category": "transactional",
+        "subject": subject,
+        "text_body": text_body,
+        "html_body": html_body,
+    }
+
+
+def build_volunteer_connect_email(
+    volunteer_username: str,
+    requester_username: str,
+    help_category: str,
+    message: str,
+    preferred_reply: str = "",
+    base_url: str = "http://localhost:8080",
+) -> dict:
+    clean_base = (base_url or "http://localhost:8080").rstrip("/")
+    vol_url = f"{clean_base}/#/volunteers"
+    cat_label = (help_category or "Community Support").strip()
+    reply_note = f"Preferred follow-up: {preferred_reply.strip()}" if (preferred_reply or "").strip() else "Reply directly to this email or respond from your Volunteers page."
+    subject = f"New volunteer connection request from @{requester_username} ({cat_label})"
+    text_body = (
+        f"Hello {volunteer_username},\n\n"
+        f"@{requester_username} saw your volunteer listing on GoodDeeds Community and reached out for help with {cat_label}:\n\n"
+        f"\"{message}\"\n\n"
+        f"{reply_note}\n\n"
+        f"Manage your volunteer requests:\n{vol_url}"
+    )
+    html_body = render_branded_email(
+        badge_text="Volunteer Connect",
+        accent_theme="teal",
+        heading=f"@{requester_username} Would Like to Connect",
+        greeting=f"Hello {volunteer_username},",
+        intro_paragraphs=[
+            f"@{requester_username} found your listing in the GoodDeeds Community Volunteer Directory and reached out regarding {cat_label}.",
+        ],
+        quote_block=message,
+        quote_caption=f"Topic: {cat_label} • From @{requester_username}",
+        cta_label="Open Volunteer Requests →",
+        cta_url=vol_url,
+        secondary_note=reply_note,
+        base_url=clean_base,
+    )
+    return {
+        "template_key": "volunteer_connect",
+        "category": "community",
+        "subject": subject,
+        "text_body": text_body,
+        "html_body": html_body,
+    }
+
+
+def build_volunteer_connection_status_email(
+    requester_username: str,
+    volunteer_username: str,
+    help_category: str,
+    status: str,
+    base_url: str = "http://localhost:8080",
+) -> dict:
+    clean_base = (base_url or "http://localhost:8080").rstrip("/")
+    vol_url = f"{clean_base}/#/volunteers"
+    status_u = str(status or "ACCEPTED").upper()
+    cat_label = (help_category or "Community Support").strip()
+    if status_u == "ACCEPTED":
+        subject = f"@{volunteer_username} accepted your volunteer request ({cat_label})"
+        heading = f"@{volunteer_username} Is Ready to Help!"
+        intro = [f"Great news — @{volunteer_username} accepted your volunteer request for {cat_label} on GoodDeeds Community."]
+        note = "You can reply directly to this email to coordinate next steps, or visit your Volunteers page."
+    elif status_u == "COMPLETED":
+        subject = f"Volunteer connection with @{volunteer_username} marked completed"
+        heading = "Volunteer Connection Completed"
+        intro = [f"Your volunteer connection with @{volunteer_username} for {cat_label} has been marked completed. Consider sending them a quick public Kudos!"]
+        note = "Every public Kudos celebrates everyday kindness and encourages more neighbors to volunteer."
+    else:
+        subject = f"Update on your volunteer request to @{volunteer_username}"
+        heading = "Volunteer Request Update"
+        intro = [f"@{volunteer_username} isn't able to take on this {cat_label} request right now, but other community volunteers are ready to help."]
+        note = "Browse the Volunteer Directory to connect with another neighbor."
+
+    text_body = (
+        f"Hello {requester_username},\n\n"
+        + "\n".join(intro)
+        + f"\n\n{note}\n\nOpen Volunteer Directory:\n{vol_url}"
+    )
+    html_body = render_branded_email(
+        badge_text="Volunteer Update",
+        accent_theme="teal" if status_u in ("ACCEPTED", "COMPLETED") else "slate",
+        heading=heading,
+        greeting=f"Hello {requester_username},",
+        intro_paragraphs=intro,
+        cta_label="Open Volunteer Directory →",
+        cta_url=vol_url,
+        secondary_note=note,
+        base_url=clean_base,
+    )
+    return {
+        "template_key": "volunteer_connection_status",
+        "category": "community",
         "subject": subject,
         "text_body": text_body,
         "html_body": html_body,

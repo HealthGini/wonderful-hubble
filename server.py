@@ -43,10 +43,11 @@ def get_default_bind_host() -> str:
 HOST = get_default_bind_host()
 PORT = int(os.environ.get("PORT", 8080))
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+MAX_REQUEST_BODY_BYTES = int(os.environ.get("MAX_REQUEST_BODY_BYTES", str(15 * 1024 * 1024)))
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://accounts.google.com; "
+    "script-src 'self' 'unsafe-inline' https://accounts.google.com; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; "
     "font-src 'self' data: https://fonts.gstatic.com; "
     "img-src 'self' data: blob: https:; "
@@ -127,8 +128,9 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
         matched_origin = self._matched_cors_origin()
         if matched_origin:
             self.send_header("Access-Control-Allow-Origin", matched_origin)
+            self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-GoodDeeds-Session-Mode")
 
     def do_OPTIONS(self):
         """Handles preflight OPTIONS requests for CORS, rejecting untrusted cross-origin preflights."""
@@ -153,10 +155,34 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
         handlers.handle_api_request. Otherwise, it serves static files (GET only).
         """
         if self.path.startswith("/api/") or self.path.startswith("/auth/"):
-            content_len = int(self.headers.get("Content-Length", 0))
-            body_bytes = self.rfile.read(content_len) if content_len > 0 else b""
+            raw_cl = (self.headers.get("Content-Length") or "0").strip()
             try:
-                status, headers, resp_body = handle_api_request(method, self.path, self.headers, body_bytes)
+                content_len = int(raw_cl)
+                if content_len < 0:
+                    raise ValueError("negative Content-Length")
+            except ValueError:
+                self.send_response(400)
+                self.send_security_headers()
+                self.send_cors_headers()
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": False, "error": "Invalid Content-Length header."}).encode("utf-8"))
+                return
+            if content_len > MAX_REQUEST_BODY_BYTES:
+                self.send_response(413)
+                self.send_security_headers()
+                self.send_cors_headers()
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": False, "error": "Payload Too Large."}).encode("utf-8"))
+                return
+
+            body_bytes = self.rfile.read(content_len) if content_len > 0 else b""
+            req_headers = {k: v for k, v in self.headers.items() if k.lower() != "x-gooddeeds-peer-ip"}
+            peer_ip = self.client_address[0] if getattr(self, "client_address", None) else "127.0.0.1"
+            req_headers["X-GoodDeeds-Peer-IP"] = str(peer_ip)
+            try:
+                status, headers, resp_body = handle_api_request(method, self.path, req_headers, body_bytes)
             except Exception:
                 traceback.print_exc(file=sys.stderr)
                 status = 500
@@ -171,7 +197,11 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
             self.send_header("Expires", "0")
             for k, v in headers.items():
                 if k.lower() not in ("cache-control", "pragma", "expires"):
-                    self.send_header(k, v)
+                    if isinstance(v, (list, tuple)):
+                        for item in v:
+                            self.send_header(k, item)
+                    else:
+                        self.send_header(k, v)
             self.end_headers()
             if isinstance(resp_body, str):
                 resp_body = resp_body.encode("utf-8")
@@ -219,9 +249,19 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
         if path == "/":
             path = "/index.html"
         
-        file_path = os.path.normpath(os.path.join(STATIC_DIR, path.lstrip("/")))
-        if not file_path.startswith(STATIC_DIR) or not os.path.exists(file_path) or os.path.isdir(file_path):
-            file_path = os.path.join(STATIC_DIR, "index.html")
+        real_static = os.path.realpath(STATIC_DIR)
+        file_path = os.path.realpath(os.path.join(real_static, path.lstrip("/")))
+        try:
+            in_static = (os.path.commonpath([real_static, file_path]) == real_static)
+        except ValueError:
+            in_static = False
+        if (
+            not in_static
+            or not os.path.exists(file_path)
+            or os.path.isdir(file_path)
+            or file_path.endswith(".metadata.json")
+        ):
+            file_path = os.path.join(real_static, "index.html")
 
         if not os.path.exists(file_path):
             self.send_response(404)
