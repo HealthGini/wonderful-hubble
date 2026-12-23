@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NAMI Eastside WA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Open+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/tailwind.css">
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    body {
+      font-family: 'Open Sans', system-ui, -apple-system, sans-serif;
+      color: #313131;
+      background-color: #ffffff;
+    }
+    .nami-font-head { font-family: 'Montserrat', sans-serif; }
+    .nami-primary-bg { background-color: #005a87; }
+    .nami-deep-bg { background-color: #004a59; }
+    .nami-teal-text { color: #0199a8; }
+    .nami-navy-text { color: #263a6b; }
+    .nami-menu-item {
+      font-family: 'Montserrat', sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: #263a6b;
+      white-space: nowrap;
+      cursor: pointer;
+      background: transparent;
+      border: 0;
+      padding: 2px 0;
+      min-height: 28px !important;
+      min-width: auto !important;
+      transition: color 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .nami-menu-item:hover,
+    .nami-menu-item.is-active {
+      color: #0199a8;
+    }
+    .nami-menu-item.is-gooddeeds-highlight {
+      position: relative;
+    }
+    .nami-menu-item.is-gooddeeds-highlight.is-active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -3px;
+      height: 2px;
+      background: #0199a8;
+      border-radius: 999px;
+    }
+    .nami-search-input {
+      background-color: #ededed;
+      color: #313131;
+      border: 0;
+      height: 44px;
+      padding: 0 14px;
+      font-size: 14px;
+      outline: none;
+    }
+    .nami-search-input::placeholder {
+      color: #9ca3af;
+    }
+    .nami-search-btn {
+      background-color: #005a87;
+      color: #ffffff;
+      width: 44px;
+      height: 44px;
+      min-height: 44px !important;
+      min-width: 44px !important;
+      border: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+    .nami-search-btn:hover {
+      background-color: #004468;
+    }
+    .nami-dropdown-group:hover .nami-dropdown-panel,
+    .nami-dropdown-group:focus-within .nami-dropdown-panel {
+      display: block;
+    }
+    button.demo-compact-btn, a.demo-compact-btn {
+      min-height: 32px !important;
+      min-width: auto !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-white">
+
+  <!-- ====================================================================== -->
+  <!-- PIXEL-FAITHFUL NAMI EASTSIDE WA HEADER (Matches https://nami-eastside.org/) -->
+  <!-- ====================================================================== -->
+  <header class="bg-white border-b border-slate-200/90 sticky top-0 z-40">
+    <div class="max-w-[1320px] mx-auto px-4 sm:px-8 py-4 flex flex-col lg:flex-row items-center justify-between gap-4">
+
+      <!-- Left: Official NAMI Eastside WA Single-Line Logo -->
+      <a href="#home" onclick="navigateNamiPage('home'); return false;" class="shrink-0 flex items-center" title="NAMI Eastside WA Home">
+        <img
+          src="https://nami-eastside.org/wp-content/uploads/2023/04/NAMI-Eastside-good-logo-1.png"
+          alt="NAMI Eastside WA — National Alliance on Mental Illness"
+          class="h-11 sm:h-12 w-auto object-contain"
+          onerror="this.style.display='none'; document.getElementById('nami-logo-fallback').classList.remove('hidden');"
+        >
+        <div id="nami-logo-fallback" class="hidden flex items-center gap-2">
+          <span class="nami-font-head text-2xl font-extrabold text-[#005a87]">NAMI</span>
+          <span class="text-slate-300 text-2xl font-light">|</span>
+          <span class="font-serif text-2xl text-[#005a87]">Eastside WA</span>
+        </div>
+      </a>
+
+      <!-- Center: Exact 2-Row NAMI Eastside Menu + Added KUDOS / POSTS / VOLUNTEERS items -->
+      <nav aria-label="NAMI Eastside Primary Navigation" class="flex flex-col items-center gap-1.5">
+        <!-- Row 1 -->
+        <div class="flex flex-wrap items-center justify-center gap-x-5 gap-y-1">
+          <button type="button" data-nav="calendar" onclick="navigateNamiPage('posts', 'EVENT')" class="nami-menu-item is-active" id="nav-item-calendar">CALENDAR</button>
+          <button type="button" data-nav="espanol" onclick="navigateNamiPage('posts', 'ALL', 'Español')" class="nami-menu-item">NAMI En Español</button>
+
+          <div class="relative nami-dropdown-group">
+            <button type="button" data-nav="support" onclick="navigateNamiPage('posts', 'ALL')" class="nami-menu-item">
+              <span>SUPPORT</span>
+              <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 7.5l5 5 5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="nami-dropdown-panel hidden absolute left-0 top-full pt-2 w-52 z-50">
+              <div class="bg-white border border-slate-200 rounded-md shadow-lg py-1.5 text-left">
+                <button type="button" onclick="navigateNamiPage('posts', 'EVENT')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">Support Groups &amp; Classes</button>
+                <button type="button" onclick="navigateNamiPage('posts', 'RESOURCE')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">Eastside Resource Guides</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="relative nami-dropdown-group">
+            <button type="button" data-nav="education" onclick="navigateNamiPage('posts', 'EVENT')" class="nami-menu-item">
+              <span>EDUCATION</span>
+              <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 7.5l5 5 5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="nami-dropdown-panel hidden absolute left-0 top-full pt-2 w-56 z-50">
+              <div class="bg-white border border-slate-200 rounded-md shadow-lg py-1.5 text-left">
+                <button type="button" onclick="navigateNamiPage('posts', 'EVENT')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">Family-to-Family &amp; Peer-to-Peer</button>
+                <button type="button" onclick="navigateNamiPage('posts', 'ALL', 'Youth')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">Youth Ambassador Programs</button>
+                <button type="button" onclick="navigateNamiPage('posts', 'ALL', 'MHFA')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">Mental Health First Aid</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- NEW EMBEDDED GOODDEEDS MENU ITEMS IN ROW 1 -->
+          <button type="button" data-nav="kudos" id="nav-item-kudos" onclick="navigateNamiPage('kudos')" class="nami-menu-item is-gooddeeds-highlight" title="Embedded GoodDeeds.space Wall of Kudos">
+            <span>KUDOS</span>
+          </button>
+          <button type="button" data-nav="posts" id="nav-item-posts" onclick="navigateNamiPage('posts', 'ALL')" class="nami-menu-item is-gooddeeds-highlight" title="Embedded GoodDeeds.space Community Posts & Resources">
+            <span>POSTS</span>
+          </button>
+        </div>
+
+        <!-- Row 2 -->
+        <div class="flex flex-wrap items-center justify-center gap-x-5 gap-y-1">
+          <button type="button" data-nav="advocacy" onclick="navigateNamiPage('home')" class="nami-menu-item">ADVOCACY</button>
+
+          <div class="relative nami-dropdown-group">
+            <button type="button" data-nav="get-involved" onclick="navigateNamiPage('volunteers')" class="nami-menu-item">
+              <span>GET INVOLVED</span>
+              <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 7.5l5 5 5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="nami-dropdown-panel hidden absolute left-0 top-full pt-2 w-56 z-50">
+              <div class="bg-white border border-slate-200 rounded-md shadow-lg py-1.5 text-left">
+                <button type="button" onclick="navigateNamiPage('volunteers')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">🤝 Volunteer Directory (Live)</button>
+                <button type="button" onclick="navigateNamiPage('kudos')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">🌟 Community Kudos (Live)</button>
+                <button type="button" onclick="navigateNamiPage('posts', 'ALL')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">📝 Community Posts (Live)</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- NEW EMBEDDED GOODDEEDS MENU ITEM IN ROW 2 -->
+          <button type="button" data-nav="volunteers" id="nav-item-volunteers" onclick="navigateNamiPage('volunteers')" class="nami-menu-item is-gooddeeds-highlight" title="Embedded GoodDeeds.space Volunteers Directory">
+            <span>VOLUNTEERS</span>
+          </button>
+
+          <div class="relative nami-dropdown-group">
+            <button type="button" data-nav="about" onclick="navigateNamiPage('home')" class="nami-menu-item">
+              <span>ABOUT US</span>
+              <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 7.5l5 5 5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="nami-dropdown-panel hidden absolute left-0 top-full pt-2 w-48 z-50">
+              <div class="bg-white border border-slate-200 rounded-md shadow-lg py-1.5 text-left">
+                <button type="button" onclick="navigateNamiPage('home')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">Who We Are</button>
+                <button type="button" onclick="navigateNamiPage('kudos')" class="demo-compact-btn w-full text-left px-4 py-2 text-xs font-bold text-[#263a6b] hover:bg-sky-50 hover:text-[#0199a8]">Community Appreciation</button>
+              </div>
+            </div>
+          </div>
+
+          <a href="https://nami-eastside.org/" target="_blank" rel="noopener noreferrer" class="nami-menu-item">DONATE</a>
+          <a href="tel:988" class="nami-menu-item">CRISIS HELP</a>
+        </div>
+      </nav>
+
+      <!-- Right: Exact Gray Search Input + Solid NAMI Blue Magnifying Glass Button -->
+      <form onsubmit="handleNamiHeaderSearch(event)" class="flex items-center shrink-0 w-full sm:w-auto lg:w-[270px]">
+        <input
+          id="nami-header-search"
+          type="search"
+          placeholder="Search"
+          aria-label="Search NAMI Eastside"
+          class="nami-search-input flex-1 min-w-0"
+        >
+        <button type="submit" class="nami-search-btn shrink-0" aria-label="Search">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
+        </button>
+      </form>
+    </div>
+  </header>
+
+  <!-- ====================================================================== -->
+  <!-- PAGE BODY: SWITCHES NATIVELY WHEN USER CLICKS KUDOS / POSTS / VOLUNTEERS -->
+  <!-- ====================================================================== -->
+  <main class="flex-1">
+
+    <!-- VIEW A: NAMI EASTSIDE HOMEPAGE -->
+    <div id="nami-view-home">
+      <!-- Authentic Hero Banner -->
+      <section class="text-white" style="background: linear-gradient(120deg, #004a59 0%, #005a87 60%, #0199a8 100%);">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 py-14 sm:py-16 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div class="lg:col-span-7 space-y-4">
+            <h1 class="nami-font-head text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
+              Your Support is a Bridge to Hope
+            </h1>
+            <p class="text-sky-50/90 text-base sm:text-lg leading-relaxed max-w-2xl">
+              East King County Affiliate of the National Alliance on Mental Illness — offering free support groups, mental health education, advocacy, and local community resources.
+            </p>
+            <div class="flex flex-wrap gap-3 pt-2">
+              <button type="button" onclick="navigateNamiPage('kudos')" class="demo-compact-btn bg-white hover:bg-sky-50 text-[#005a87] nami-font-head font-extrabold text-xs uppercase tracking-wider px-5 py-2.5 rounded shadow transition">
+                🌟 Explore Kudos Wall
+              </button>
+              <button type="button" onclick="navigateNamiPage('posts', 'ALL')" class="demo-compact-btn bg-[#0199a8] hover:bg-[#007f8c] text-white nami-font-head font-extrabold text-xs uppercase tracking-wider px-5 py-2.5 rounded shadow transition">
+                📝 Community Posts &amp; Classes
+              </button>
+              <button type="button" onclick="navigateNamiPage('volunteers')" class="demo-compact-btn bg-[#67a671] hover:opacity-95 text-white nami-font-head font-extrabold text-xs uppercase tracking-wider px-5 py-2.5 rounded shadow transition">
+                🤝 Meet Volunteers
+              </button>
+            </div>
+          </div>
+          <div class="lg:col-span-5">
+            <div class="bg-white/10 backdrop-blur border border-white/25 rounded-xl p-6 space-y-3 text-sm">
+              <div class="nami-font-head text-xs font-extrabold uppercase tracking-widest text-amber-300">Try the Menu Above</div>
+              <p class="text-sky-50/95 leading-relaxed">
+                Click <strong>KUDOS</strong>, <strong>POSTS</strong>, or <strong>VOLUNTEERS</strong> right in the NAMI Eastside navigation menu above (or type a query like <em>“Spanish Redmond”</em> in the Search box on the right) to see live GoodDeeds.space embeds load natively inside <code class="text-white">nami-eastside.org</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- WE ARE NAMI EASTSIDE Mission Pillars -->
+      <section class="max-w-6xl mx-auto px-4 sm:px-6 py-12 space-y-8">
+        <div class="text-center space-y-2 max-w-2xl mx-auto">
+          <h2 class="nami-font-head text-2xl sm:text-3xl font-extrabold nami-navy-text">WE ARE NAMI EASTSIDE</h2>
+          <p class="text-sm text-slate-600">East King County Affiliate of the National Alliance on Mental Illness — serving Bellevue, Redmond, Kirkland, Issaquah, Bothell, Kenmore &amp; Sammamish.</p>
+          <div class="w-16 h-1 bg-[#0199a8] mx-auto rounded-full mt-2"></div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div class="border border-slate-200 rounded-xl p-6 text-center space-y-3 hover:border-[#0199a8] transition cursor-pointer" onclick="navigateNamiPage('posts', 'EVENT')">
+            <div class="w-12 h-12 rounded-full bg-sky-50 text-[#005a87] mx-auto flex items-center justify-center text-2xl">🎓</div>
+            <h3 class="nami-font-head text-lg font-extrabold nami-navy-text">EDUCATION</h3>
+            <p class="text-xs text-slate-600 leading-relaxed">Free Family-to-Family, Peer-to-Peer, Mental Health First Aid &amp; Youth Ending the Silence classes.</p>
+            <span class="inline-block text-xs font-bold text-[#0199a8]">View Live Classes &amp; Posts →</span>
+          </div>
+          <div class="border border-slate-200 rounded-xl p-6 text-center space-y-3 hover:border-[#0199a8] transition cursor-pointer" onclick="navigateNamiPage('volunteers')">
+            <div class="w-12 h-12 rounded-full bg-teal-50 text-[#0199a8] mx-auto flex items-center justify-center text-2xl">💙</div>
+            <h3 class="nami-font-head text-lg font-extrabold nami-navy-text">SUPPORT &amp; VOLUNTEERS</h3>
+            <p class="text-xs text-slate-600 leading-relaxed">Peer-led support groups, NAMI En Español, and community volunteers ready to help Eastside families.</p>
+            <span class="inline-block text-xs font-bold text-[#0199a8]">Meet Eastside Volunteers →</span>
+          </div>
+          <div class="border border-slate-200 rounded-xl p-6 text-center space-y-3 hover:border-[#0199a8] transition cursor-pointer" onclick="navigateNamiPage('kudos')">
+            <div class="w-12 h-12 rounded-full bg-amber-50 text-amber-600 mx-auto flex items-center justify-center text-2xl">🌟</div>
+            <h3 class="nami-font-head text-lg font-extrabold nami-navy-text">COMMUNITY KUDOS</h3>
+            <p class="text-xs text-slate-600 leading-relaxed">Public appreciation celebrating support group facilitators, Youth Ambassadors, donors &amp; local heroes.</p>
+            <span class="inline-block text-xs font-bold text-[#0199a8]">Open Wall of Kudos →</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- VIEW B: NATIVE EMBEDDED PAGE (KUDOS / POSTS / VOLUNTEERS) -->
+    <div id="nami-view-embedded" class="hidden">
+      <!-- Authentic NAMI Eastside Sub-Page Title Banner -->
+      <section class="nami-primary-bg text-white py-8 px-4 sm:px-6">
+        <div class="max-w-6xl mx-auto flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="flex items-center gap-2 text-xs font-semibold text-sky-200">
+              <button type="button" onclick="navigateNamiPage('home')" class="demo-compact-btn hover:underline text-sky-200">Home</button>
+              <span>/</span>
+              <span id="subpage-breadcrumb" class="text-white font-bold">Kudos</span>
+            </div>
+            <h1 id="subpage-title" class="nami-font-head text-2xl sm:text-4xl font-extrabold tracking-tight">Community Kudos</h1>
+            <p id="subpage-desc" class="text-sky-100 text-sm sm:text-base max-w-3xl">Celebrating NAMI Eastside volunteers, facilitators, Youth Ambassadors, and neighbors lifting one another up.</p>
+          </div>
+          <div class="text-xs font-mono bg-white/10 border border-white/20 px-3 py-1.5 rounded-lg text-sky-100 shrink-0">
+            <span id="subpage-url">https://nami-eastside.org/kudos/</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live GoodDeeds.space Embedded Iframe inside NAMI Eastside Page -->
+      <section class="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+        <iframe
+          id="nami-active-embed-iframe"
+          src="/embed/space/6?view=kudos&brand=nami&embed_id=nami-active-embed-iframe&hide_tabs=1&hide_search=1&crisis=0"
+          title="NAMI Eastside Live Community Embed"
+          class="w-full rounded-2xl border-0 bg-transparent"
+          style="height: 560px;"
+        ></iframe>
+      </section>
+    </div>
+
+  </main>
+
+  <!-- Authentic NAMI Eastside Footer -->
+  <footer class="nami-deep-bg text-sky-100 py-8 px-4 sm:px-6 mt-auto">
+    <div class="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
+      <div class="space-y-1.5">
+        <div class="nami-font-head text-sm font-extrabold uppercase tracking-wider text-white">NAMI Eastside</div>
+        <p class="text-sky-100/80 leading-relaxed">
+          16305 NE 87th Street, Suite 122, Redmond, WA 98052<br>
+          Phone: <strong class="text-white">(425) 885-6264</strong> · info@nami-eastside.org
+        </p>
+      </div>
+      <div class="space-y-1.5">
+        <div class="nami-font-head text-sm font-extrabold uppercase tracking-wider text-white">24/7 Crisis Resources</div>
+        <p class="text-sky-100/80 leading-relaxed">
+          Call/Text <strong class="text-white">988</strong> (Oprima 2 para Español) · King County Crisis Line: <strong class="text-white">866-427-4747</strong> · WA Teen Link: <strong class="text-white">866-833-6546</strong>
+        </p>
+      </div>
+      <div class="space-y-1.5">
+        <div class="nami-font-head text-sm font-extrabold uppercase tracking-wider text-white">Partner Embed Demo</div>
+        <p class="text-sky-100/80 leading-relaxed">
+          Mockup modeled on <code class="text-white">nami-eastside.org</code> showing native menu items (<strong>KUDOS</strong>, <strong>POSTS</strong>, <strong>VOLUNTEERS</strong>) opening live GoodDeeds.space iframes.
+        </p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Discreet Floating Presenter Controls (bottom-right, never interferes with NAMI's header!) -->
+  <div class="fixed bottom-4 right-4 z-50 flex items-center gap-2">
+    <button type="button" onclick="toggleEmbedCodeModal()" class="demo-compact-btn px-3.5 py-2 rounded-full bg-stone-900/95 hover:bg-black text-white text-xs font-extrabold shadow-lg border border-stone-700 transition">
+      &lt;/&gt; Embed Code
+    </button>
+    <a href="/#/group/6" target="_blank" rel="noopener noreferrer" class="demo-compact-btn px-3.5 py-2 rounded-full bg-[#005a87] hover:bg-[#004468] text-white text-xs font-extrabold shadow-lg transition inline-flex items-center">
+      GoodDeeds Space ↗
+    </a>
+  </div>
+
+  <!-- Copy-Paste WordPress / Beaver Builder Embed Code Drawer (Floating Overlay) -->
+  <div id="embed-code-popover" class="hidden fixed bottom-16 right-4 z-50 w-[92vw] max-w-xl bg-slate-950 text-slate-100 rounded-2xl border border-slate-700 shadow-2xl p-5 space-y-3">
+    <div class="flex items-center justify-between gap-2">
+      <span class="text-xs font-extrabold text-sky-300 uppercase tracking-wider">WordPress / Beaver Builder 2-Line Embed</span>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="copyCurrentEmbedSnippet()" class="demo-compact-btn px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold">📋 Copy</button>
+        <button type="button" onclick="toggleEmbedCodeModal()" class="demo-compact-btn px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold">✕</button>
+      </div>
+    </div>
+    <pre id="embed-snippet-pre" class="text-[11px] font-mono bg-slate-900 border border-slate-800 rounded-xl p-3 overflow-x-auto text-emerald-300"></pre>
+    <p class="text-[11px] text-slate-400">
+      Add a menu item in WordPress pointing to a page with this HTML module. Main GoodDeeds.space auth stays locked with <code class="text-slate-200">frame-ancestors 'none'</code>; only read-only <code class="text-slate-200">/embed/space/6</code> allows <code class="text-slate-200">https://nami-eastside.org</code>.
+    </p>
+  </div>
+
+  <script>
+    let currentDemoMode = "home";
+
+    const PAGE_CONFIG = {
+      kudos: {
+        nav: "kudos",
+        breadcrumb: "Kudos",
+        title: "Community Kudos & Appreciation",
+        desc: "Celebrating NAMI Eastside support group facilitators, Youth Ambassadors, bilingual navigators, and neighbors making a difference.",
+        url: "https://nami-eastside.org/kudos/",
+        iframeSrc: () => "/embed/space/6?view=kudos&brand=nami&embed_id=nami-active-embed-iframe&hide_tabs=1&hide_search=1&crisis=0",
+        prodSnippet: `<iframe src="https://gooddeeds.space/embed/space/6?view=kudos&brand=nami&hide_tabs=1&hide_search=1&crisis=0"\n        title="NAMI Eastside Community Kudos" width="100%" height="540"\n        style="border:0;border-radius:16px;" loading="lazy"></iframe>`
+      },
+      posts: {
+        nav: "posts",
+        breadcrumb: "Posts & Classes",
+        title: "Community Posts, Classes & Resource Guides",
+        desc: "Live upcoming Eastside classes (Family-to-Family, Peer-to-Peer, NAMI En Español, Youth Ambassadors) and searchable local mental health guides.",
+        url: "https://nami-eastside.org/posts/",
+        iframeSrc: (sub, q) => {
+          const viewParam = sub === "EVENT" ? "events" : (sub === "RESOURCE" ? "resources" : "posts");
+          const qPart = q ? `&q=${encodeURIComponent(q)}` : "";
+          return `/embed/space/6?view=${viewParam}&brand=nami&embed_id=nami-active-embed-iframe&hide_tabs=1${qPart}`;
+        },
+        prodSnippet: `<iframe src="https://gooddeeds.space/embed/space/6?view=posts&brand=nami&hide_tabs=1"\n        title="NAMI Eastside Posts & Classes" width="100%" height="620"\n        style="border:0;border-radius:16px;" loading="lazy"></iframe>`
+      },
+      volunteers: {
+        nav: "volunteers",
+        breadcrumb: "Volunteers",
+        title: "Eastside Community Volunteers",
+        desc: "Browse active NAMI Eastside peer listeners, bilingual Spanish/English navigators, Youth Ambassadors, and outreach volunteers—or list how you can help.",
+        url: "https://nami-eastside.org/volunteers/",
+        iframeSrc: () => "/embed/space/6?view=volunteers&brand=nami&embed_id=nami-active-embed-iframe&hide_tabs=1&hide_search=1",
+        prodSnippet: `<iframe src="https://gooddeeds.space/embed/space/6?view=volunteers&brand=nami&hide_tabs=1&hide_search=1"\n        title="NAMI Eastside Volunteers" width="100%" height="600"\n        style="border:0;border-radius:16px;" loading="lazy"></iframe>`
+      }
+    };
+
+    function setActiveNavItem(navKey) {
+      document.querySelectorAll(".nami-menu-item[data-nav]").forEach(el => {
+        el.classList.toggle("is-active", el.dataset.nav === navKey);
+      });
+    }
+
+    function navigateNamiPage(mode, subFilter = "ALL", searchQuery = "") {
+      currentDemoMode = mode;
+      const homeEl = document.getElementById("nami-view-home");
+      const embEl = document.getElementById("nami-view-embedded");
+      const preEl = document.getElementById("embed-snippet-pre");
+
+      if (mode === "home" || !PAGE_CONFIG[mode]) {
+        if (homeEl) homeEl.classList.remove("hidden");
+        if (embEl) embEl.classList.add("hidden");
+        setActiveNavItem("calendar");
+        if (preEl) preEl.textContent = PAGE_CONFIG.kudos.prodSnippet;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+
+      const cfg = PAGE_CONFIG[mode];
+      if (homeEl) homeEl.classList.add("hidden");
+      if (embEl) embEl.classList.remove("hidden");
+      setActiveNavItem(cfg.nav);
+
+      const bcEl = document.getElementById("subpage-breadcrumb");
+      const tEl = document.getElementById("subpage-title");
+      const dEl = document.getElementById("subpage-desc");
+      const uEl = document.getElementById("subpage-url");
+      const iframeEl = document.getElementById("nami-active-embed-iframe");
+
+      if (bcEl) bcEl.textContent = cfg.breadcrumb;
+      if (tEl) tEl.textContent = searchQuery ? `Search Results: “${searchQuery}”` : cfg.title;
+      if (dEl) dEl.textContent = cfg.desc;
+      if (uEl) uEl.textContent = cfg.url;
+      if (preEl) preEl.textContent = cfg.prodSnippet;
+      if (iframeEl) {
+        iframeEl.style.height = "580px";
+        iframeEl.src = cfg.iframeSrc(subFilter, searchQuery);
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    window.navigateNamiPage = navigateNamiPage;
+
+    function handleNamiHeaderSearch(event) {
+      event.preventDefault();
+      const input = document.getElementById("nami-header-search");
+      const q = (input ? input.value : "").trim();
+      navigateNamiPage("posts", "ALL", q);
+    }
+    window.handleNamiHeaderSearch = handleNamiHeaderSearch;
+
+    function toggleEmbedCodeModal() {
+      const pop = document.getElementById("embed-code-popover");
+      if (pop) pop.classList.toggle("hidden");
+    }
+    window.toggleEmbedCodeModal = toggleEmbedCodeModal;
+
+    function copyCurrentEmbedSnippet() {
+      const txt = document.getElementById("embed-snippet-pre")?.textContent || "";
+      if (navigator.clipboard && txt) {
+        navigator.clipboard.writeText(txt).then(() => alert("Copied 2-line embed snippet!")).catch(() => {});
+      }
+    }
+    window.copyCurrentEmbedSnippet = copyCurrentEmbedSnippet;
+
+    // Auto-resize active GoodDeeds.space iframe seamlessly (same-origin verified)
+    window.addEventListener("message", function (event) {
+      if (event.origin !== window.location.origin) return;
+      const msg = event.data;
+      if (msg && msg.type === "gooddeeds:embed:resize" && msg.id && Number(msg.height) > 120) {
+        const frame = document.getElementById(String(msg.id));
+        if (frame && frame.tagName === "IFRAME") {
+          frame.style.height = Math.min(1400, Math.max(300, Number(msg.height))) + "px";
+        }
+      }
+    });
+
+    // Initialize default snippet
+    const preInit = document.getElementById("embed-snippet-pre");
+    if (preInit) preInit.textContent = PAGE_CONFIG.kudos.prodSnippet;
+
+    // Optional deep-link query param: /demo/nami-eastside?page=kudos|posts|volunteers
+    const initParams = new URLSearchParams(window.location.search);
+    const initPage = (initParams.get("page") || "").toLowerCase();
+    if (["kudos", "posts", "volunteers"].includes(initPage)) {
+      navigateNamiPage(initPage);
+    }
+  </script>
+</body>
+</html>

@@ -2562,8 +2562,9 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
             js = f.read()
 
-        self.assertIn('id="post-category"', html)
-        self.assertIn('id="post-category-options"', html)
+        self.assertIn('<select id="post-category"', html)
+        self.assertIn('id="post-category-custom"', html)
+        self.assertNotIn('id="post-category-options"', html)
         self.assertIn('id="feed-category-select"', html)
         self.assertIn('id="landing-category-select"', html)
         self.assertIn('id="post-target-audience" placeholder=', html)
@@ -3312,6 +3313,9 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertNotIn(">100%<", html)
         self.assertNotIn("Free & Open Space<", html)
         self.assertIn('id="landing-hero-headline" class="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight leading-tight font-heading text-stone-700"', html)
+        self.assertIn("Kindness · Connection · Community", html)
+        self.assertIn("Where Kindness Connects People to the Support They Deserve.", html)
+        self.assertIn("build genuine human connections", html)
 
     def test_guest_landing_refresh_no_tdz_deadlock(self):
         """
@@ -3410,9 +3414,20 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             'id="feed-chat-messages"',
             'id="feed-chat-input"',
             'id="btn-feed-chat-submit"',
-            'id="feed-chat-scope-select"',
         ]:
             self.assertIn(elem_id, html)
+
+        # Chat mode header should not show redundant scope dropdown or stuck "Switch to Ask in Chat" label
+        self.assertNotIn('id="feed-chat-scope-select"', html)
+        self.assertIn('helperLabel.classList.remove("sm:inline")', js)
+        for chip_label in (
+            "📅 What upcoming events are scheduled?",
+            "🧠 Are there any mental health classes or wellness resources?",
+            "⚖️ What legal, financial, or mutual aid resources are available?",
+            "🌟 Show recent community Kudos",
+            "👥 Which Community Spaces can I join?",
+        ):
+            self.assertIn(chip_label, html)
 
         # 2. JS state & window bindings check (TDZ-safe)
         init_idx = js.find("async function initApp()")
@@ -5990,13 +6005,13 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("under active development", html)
         self.assertIn("some features may change", html)
 
-        # 6. Verify expanded chat areas, resize support, 2-column mini-card grid, and expand/compact toggles
-        self.assertIn('id="btn-landing-chat-expand"', html)
-        self.assertIn('id="btn-feed-chat-expand"', html)
-        self.assertIn('id="btn-group-chat-expand"', html)
+        # 6. Verify spacious 36rem chat areas, resize support, 2-column mini-card grid, and removed Expand Chat buttons
+        self.assertNotIn('id="btn-landing-chat-expand"', html)
+        self.assertNotIn('id="btn-feed-chat-expand"', html)
+        self.assertNotIn('id="btn-group-chat-expand"', html)
         self.assertIn("max-h-[36rem] resize-y", html)
-        self.assertIn("function toggleChatAreaExpand(context", js)
-        self.assertIn("function toggleSpaceChatExpand(", js)
+        self.assertNotIn("function toggleChatAreaExpand(context", js)
+        self.assertNotIn("function toggleSpaceChatExpand(", js)
         self.assertIn("grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-100", js)
         self.assertIn("const snippetHtml = contentSnippet", js)
         self.assertIn('rawAnswerText.split("\\n")[0]', js)
@@ -6498,6 +6513,280 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("+${hiddenGroups.length} more", js)
         # Ensure old top-ribbon Space pill block is gone
         self.assertNotIn("${groupBadges}", js)
+
+    def test_first_party_privacy_analytics_and_admin_dashboard(self):
+        """
+        Verifies 1st-party privacy-first analytics & Site Admin Analytics Dashboard:
+        1. analytics_events table exists and never stores raw client IP addresses.
+        2. POST /api/metrics/event records allowed client events, rejects unknown event types,
+           strips sensitive query tokens from routes, and reduces referrers to hostname only.
+        3. Server-side post-dispatch hook automatically logs key activities (login, kudos, posts, spaces).
+        4. GET /api/admin/metrics/summary & /export enforce strict Site Admin (403 for guests/regular users).
+        5. Site Admin gets KPI summary, zero-filled daily/hourly series, top pages, activity breakdown,
+           top Spaces, device/referrer breakdowns, recent stream, and formula-safe CSV export.
+        6. Zero third-party ad/analytics scripts introduced (honors 'No ad tracking').
+        """
+        # 1. Verify schema table exists
+        conn = self.database.get_db()
+        cur = conn.cursor()
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='analytics_events'")
+        self.assertIsNotNone(cur.fetchone())
+        conn.close()
+
+        # 2. Client event ingestion: allowlist + privacy sanitization (strip secret tokens & raw IP)
+        st_bad, _, _ = self.make_request(
+            "POST",
+            "/api/metrics/event",
+            body={"event_type": "arbitrary_evil_event", "route": "/feed"},
+        )
+        self.assertEqual(st_bad, 400)
+
+        st_pv1, _, _ = self.make_request(
+            "POST",
+            "/api/metrics/event",
+            headers={
+                "X-GoodDeeds-Peer-IP": "198.51.100.42",
+                "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile",
+            },
+            body={
+                "event_type": "page_view",
+                "route": "/#/reset-password?token=SUPER_SECRET_TOKEN_123",
+                "referrer": "https://www.linkedin.com/feed/update/secret?trk=abc",
+            },
+        )
+        self.assertEqual(st_pv1, 202)
+
+        st_pv2, _, _ = self.make_request(
+            "POST",
+            "/api/metrics/event",
+            headers={"X-GoodDeeds-Peer-IP": "198.51.100.99", "User-Agent": "Mozilla/5.0 Macintosh"},
+            body={"event_type": "page_view", "route": "/#/group/1", "referrer": "https://gooddeeds.space/#/feed"},
+        )
+        self.assertEqual(st_pv2, 202)
+
+        # Verify raw IP & query token were NEVER persisted
+        conn = self.database.get_db()
+        rows = [dict(r) for r in conn.execute("SELECT * FROM analytics_events").fetchall()]
+        conn.close()
+        self.assertGreaterEqual(len(rows), 2)
+        for r in rows:
+            self.assertNotIn("198.51.100.42", str(r))
+            self.assertNotIn("SUPER_SECRET_TOKEN_123", str(r))
+        pv_reset = [r for r in rows if r["route"] == "/reset-password"]
+        self.assertEqual(len(pv_reset), 1)
+        self.assertEqual(pv_reset[0]["referrer_domain"], "linkedin.com")
+        self.assertEqual(pv_reset[0]["device_type"], "mobile")
+
+        # 3. Automatic server-side activity logging (login + kudos)
+        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
+        arthur_hdr = self.get_auth_headers(self.get_token("arthur@gooddeeds.space"))
+        st_k, _, _ = self.make_request(
+            "POST",
+            "/api/kudos",
+            headers=arthur_hdr,
+            body={"recipient_id": 1, "content": "Thanks Maya for running the workshop!", "group_ids": [1]},
+        )
+        self.assertEqual(st_k, 201)
+
+        # 4. Strict Site Admin access control (guest & non-admin Arthur blocked with 403)
+        st_anon, _, _ = self.make_request("GET", "/api/admin/metrics/summary?days=7")
+        self.assertEqual(st_anon, 403)
+        st_reg, _, _ = self.make_request("GET", "/api/admin/metrics/summary?days=7", headers=arthur_hdr)
+        self.assertEqual(st_reg, 403)
+        st_exp_reg, _, _ = self.make_request("GET", "/api/admin/metrics/export?days=7", headers=arthur_hdr)
+        self.assertEqual(st_exp_reg, 403)
+
+        # 5. Site Admin summary (7d daily series & 24h hourly series)
+        st_sum, _, sum_body = self.make_request("GET", "/api/admin/metrics/summary?days=7", headers=maya_hdr)
+        self.assertEqual(st_sum, 200)
+        self.assertTrue(sum_body.get("success"))
+        self.assertEqual(len(sum_body["series"]), 7)
+        self.assertGreaterEqual(sum_body["summary"]["page_views"], 2)
+        self.assertGreaterEqual(sum_body["summary"]["unique_visitors"], 2)
+        self.assertGreaterEqual(sum_body["summary"]["kudos_created"], 1)
+        self.assertTrue(any(p["route"] == "/group/1" for p in sum_body["top_pages"]))
+        self.assertTrue(any(a["event_type"] == "kudos_created" for a in sum_body["activity_breakdown"]))
+        self.assertTrue(any(sp["group_id"] == 1 for sp in sum_body["top_spaces"]))
+        self.assertTrue(any(rf["referrer_domain"] == "linkedin.com" for rf in sum_body["top_referrers"]))
+
+        st_24h, _, body_24h = self.make_request("GET", "/api/admin/metrics/summary?days=1", headers=maya_hdr)
+        self.assertEqual(st_24h, 200)
+        self.assertEqual(len(body_24h["series"]), 24)
+
+        # 6. CSV export & formula injection protection
+        st_csv, csv_hdrs, csv_body = self.handlers.handle_api_request(
+            "GET", "/api/admin/metrics/export?days=30", maya_hdr, b""
+        )
+        self.assertEqual(st_csv, 200)
+        self.assertIn("text/csv", csv_hdrs.get("Content-Type", ""))
+        self.assertIn("timestamp_utc,event_type,route,actor,device_type,referrer_domain,metadata", csv_body)
+        self.assertIn("kudos_created", csv_body)
+        self.assertEqual(self.handlers._csv_safe_cell("=HYPERLINK(\"http://evil\")"), "'=HYPERLINK(\"http://evil\")")
+
+        # 7. UI elements & privacy-first invariants
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as fi:
+            html = fi.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as fj:
+            js = fj.read()
+        for elem_id in (
+            'id="nav-analytics-link"',
+            'id="view-analytics"',
+            'id="analytics-kpi-grid"',
+            'id="analytics-trend-chart"',
+            'id="analytics-top-pages"',
+            'id="analytics-activity-breakdown"',
+            'id="btn-export-analytics-csv"',
+        ):
+            self.assertIn(elem_id, html)
+        self.assertIn("function recordSitePageView(route)", js)
+        self.assertIn("function recordSiteActivity(eventType", js)
+        self.assertIn("window.loadAnalyticsDashboard = loadAnalyticsDashboard", js)
+        self.assertIn("window.exportAnalyticsCsv = exportAnalyticsCsv", js)
+        self.assertNotIn("googletagmanager.com", html)
+        self.assertNotIn("google-analytics.com", html)
+
+    def test_nami_eastside_crisis_safety_banner(self):
+        """
+        Verifies the contextual 988 Suicide & Crisis Lifeline safety header for NAMI /
+        Mental Health Spaces (including King County Crisis Connections 866-427-4747 and
+        Spanish support notice) and confirms the NAMI Eastside demo seeder script exists.
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as fi:
+            html = fi.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as fj:
+            js = fj.read()
+
+        self.assertIn('id="group-crisis-safety-banner"', html)
+        self.assertIn("function isMentalHealthSafetySpace(groupObj)", js)
+        self.assertIn("window.isMentalHealthSafetySpace = isMentalHealthSafetySpace", js)
+        self.assertIn("function renderGroupCrisisSafetyBanner(groupObj)", js)
+        self.assertIn("renderGroupCrisisSafetyBanner(activeGroupData)", js)
+        self.assertIn("988 Suicide &amp; Crisis Lifeline", js)
+        self.assertIn("866-427-4747", js)
+        self.assertIn("Oprima 2 para Español", js)
+        self.assertIn("425-885-6264".replace("425-", "(425) "), js)
+        self.assertTrue(os.path.exists(os.path.join(base_dir, "scripts", "seed_nami_eastside_demo.py")))
+
+    def test_partner_embed_widget_and_nami_demo_page(self):
+        """
+        Verifies read-only partner iframe embeds (/embed/space/<id>) and the mock NAMI Eastside
+        showcase page (/demo/nami-eastside):
+        1. Main '/' retains X-Frame-Options: DENY and CSP frame-ancestors 'none'.
+        2. '/embed/space/6' omits X-Frame-Options: DENY and sends explicit partner frame-ancestors
+           (including https://nami-eastside.org, never '*').
+        3. '/demo/nami-eastside' serves the partner preview page embedding live /embed/space/6 iframes.
+        4. Neither embed page loads cdn.tailwindcss.com or third-party ad trackers.
+        """
+        import server as srv
+        import threading
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), srv.GoodDeedsServerHandler)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            # 1. Main app remains locked against framing
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r_main:
+                self.assertEqual(r_main.headers.get("X-Frame-Options"), "DENY")
+                self.assertIn("frame-ancestors 'none'", r_main.headers.get("Content-Security-Policy", ""))
+
+            # 2. Read-only embed widget sends explicit partner frame-ancestors (never wildcard)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/embed/space/6?view=events", timeout=5) as r_emb:
+                self.assertEqual(r_emb.status, 200)
+                self.assertIsNone(r_emb.headers.get("X-Frame-Options"))
+                csp_emb = r_emb.headers.get("Content-Security-Policy", "")
+                self.assertIn("frame-ancestors 'self' https://nami-eastside.org https://www.nami-eastside.org", csp_emb)
+                self.assertNotIn("frame-ancestors *", csp_emb)
+                emb_html = r_emb.read().decode("utf-8")
+                self.assertIn('id="embed-root"', emb_html)
+                self.assertIn("/tailwind.css", emb_html)
+                self.assertNotIn("cdn.tailwindcss.com", emb_html)
+                self.assertNotIn("googletagmanager.com", emb_html)
+
+            # 3. Mock NAMI Eastside partner showcase matches real header menu & embeds Kudos, Posts, Volunteers
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/demo/nami-eastside", timeout=5) as r_demo:
+                self.assertEqual(r_demo.status, 200)
+                self.assertEqual(r_demo.headers.get("X-Frame-Options"), "DENY")
+                demo_html = r_demo.read().decode("utf-8")
+                self.assertIn('id="nav-item-kudos"', demo_html)
+                self.assertIn('id="nav-item-posts"', demo_html)
+                self.assertIn('id="nav-item-volunteers"', demo_html)
+                self.assertIn('id="nami-active-embed-iframe"', demo_html)
+                self.assertIn('id="nami-header-search"', demo_html)
+                self.assertIn("/embed/space/6?view=kudos", demo_html)
+                self.assertIn("/embed/space/6?view=volunteers", demo_html)
+                self.assertIn("Your Support is a Bridge to Hope", demo_html)
+                self.assertIn("NAMI-Eastside-good-logo-1.png", demo_html)
+                self.assertNotIn("cdn.tailwindcss.com", demo_html)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_create_post_single_column_discovery_promotion_and_event_resource_highlight(self):
+        """Verify Create Post uses a focused single centered column with Discovery & Contact promoted directly below Description and highlighted for Events/Resources."""
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+
+        start_idx = html.index('<section id="view-create-post"')
+        end_idx = html.index("</section>", start_idx)
+        composer_html = html[start_idx:end_idx]
+
+        # 1. Single centered column (no lg:col-span-8 / lg:col-span-4 right sidebar split)
+        self.assertIn('<section id="view-create-post" class="hidden max-w-4xl mx-auto space-y-6 animate-fadeIn">', composer_html)
+        self.assertIn('<div id="post-step-1" class="space-y-6">', composer_html)
+        self.assertNotIn("lg:col-span-4", composer_html)
+        self.assertNotIn("lg:col-span-8", composer_html)
+
+        # 2. Promoted Discovery & Contact card positioned directly after Description and before Spaces & Attachments
+        desc_pos = composer_html.index('id="post-input-content"')
+        disc_pos = composer_html.index('id="post-discovery-card"')
+        spaces_pos = composer_html.index('id="post-groups-list"')
+        links_pos = composer_html.index('id="post-links-list"')
+        self.assertLess(desc_pos, disc_pos)
+        self.assertLess(disc_pos, spaces_pos)
+        self.assertLess(spaces_pos, links_pos)
+
+        # 3. Positive, encouraging heading without "(Optional)" label & side-by-side Audience/Geography grid
+        self.assertIn("🔎 Help People Find This &amp; Reach You", composer_html)
+        self.assertNotIn("Discovery &amp; Coordination", composer_html)
+        self.assertIn('id="post-discovery-recommended-badge"', composer_html)
+        self.assertIn('id="post-discovery-subtitle"', composer_html)
+        self.assertIn('grid grid-cols-1 sm:grid-cols-2 gap-4', composer_html[disc_pos:spaces_pos])
+
+        # 4. Bonus highlight wired dynamically in togglePostSubtype() without making fields blocking
+        self.assertIn('document.getElementById("post-discovery-card")', js)
+        self.assertIn('document.getElementById("post-discovery-recommended-badge")', js)
+        self.assertIn('document.getElementById("post-discovery-subtitle")', js)
+        self.assertIn("⭐ Recommended for Events & Resources", js)
+        self.assertIn("⭐ Recommended for Community Events", js)
+        self.assertIn("⭐ Recommended for Community Resources", js)
+
+        # 5. Category uses a real <select> dropdown + "Other (Custom category)" text fallback (no flaky <datalist>)
+        self.assertIn('<select id="post-category"', composer_html)
+        self.assertIn('value="__custom__"', composer_html)
+        self.assertIn('id="post-category-custom-wrap"', composer_html)
+        self.assertIn('id="post-category-custom"', composer_html)
+        self.assertNotIn("<datalist id=\"post-category-options\"", composer_html)
+        self.assertIn("function handlePostCategoryChange()", js)
+        self.assertIn("function getSelectedPostCategory()", js)
+        self.assertIn('option[value="__custom__"]', js)
+
+        # 6. Concise single-line Preview & Publish CTA button
+        self.assertIn('id="btn-review-post-step"', composer_html)
+        self.assertIn("Preview &amp; Publish →", composer_html)
+        self.assertIn("whitespace-nowrap shrink-0", composer_html)
+        self.assertNotIn("Preview &amp; Verify Before Publishing", composer_html)
+
+
+
+
 
 
 

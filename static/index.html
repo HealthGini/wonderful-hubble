@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GoodDeeds.space - One Good Deed at a Time</title>
+  <title>GoodDeeds.space — Where Kindness Connects People to the Support They Deserve</title>
   <!-- Google Fonts: Plus Jakarta Sans & Outfit for modern, soft typography -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -169,6 +169,9 @@
                   <a id="nav-moderation-link" href="/#/moderation" onclick="closeProfileDropdown()" class="hidden px-4 py-2.5 text-sm font-bold text-amber-800 bg-amber-50/80 hover:bg-amber-100 transition flex items-center space-x-2">
                     <span>🛡️</span><span>Moderation Queue →</span>
                   </a>
+                  <a id="nav-analytics-link" href="/#/analytics" onclick="closeProfileDropdown()" class="hidden px-4 py-2.5 text-sm font-bold text-teal-800 bg-teal-50/80 hover:bg-teal-100 transition flex items-center space-x-2">
+                    <span>📊</span><span>Site Analytics →</span>
+                  </a>
                 </div>
                 <div class="border-t border-stone-100 pt-1">
                   <button id="nav-logout" onclick="logout(); closeProfileDropdown();" class="w-full text-left px-4 py-2.5 text-sm font-bold text-red-600 hover:bg-red-50 transition flex items-center space-x-2">
@@ -201,6 +204,7 @@
         <a href="/#/volunteers" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-teal-800 hover:bg-teal-50">🤝 Community Volunteers</a>
         <a href="/#/groups" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-stone-700 hover:bg-stone-100">👥 Browse Spaces</a>
         <a href="/#/feed" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-indigo-700 hover:bg-indigo-50">🌐 Community Feed</a>
+        <a id="mobile-nav-analytics-link" href="/#/analytics" onclick="closeMobileMenu()" class="hidden block px-3 py-2 rounded-xl text-base font-bold text-teal-800 bg-teal-50/70 hover:bg-teal-100">📊 Site Analytics (Admin)</a>
       </div>
     </div>
   </header>
@@ -212,10 +216,10 @@
     <section id="view-landing" class="space-y-5">
       <div id="landing-hero-card" class="rounded-3xl px-6 py-6 sm:px-9 sm:py-7 text-stone-900 relative overflow-hidden flex flex-col lg:flex-row items-center justify-between gap-7">
         <div class="space-y-3 max-w-2xl relative z-10">
-          <p class="text-xs font-extrabold tracking-widest uppercase text-teal-700">Promoting Goodness in Our Communities</p>
-          <h1 id="landing-hero-headline" class="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight leading-tight font-heading text-stone-700">Become the Best Version of Yourself — One Good Deed at a Time.</h1>
+          <p class="text-xs font-extrabold tracking-widest uppercase text-teal-700">Kindness · Connection · Community</p>
+          <h1 id="landing-hero-headline" class="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight leading-tight font-heading text-stone-700">Where Kindness Connects People to the Support They Deserve.</h1>
           <p class="text-sm sm:text-base text-stone-600 font-medium leading-relaxed">
-            GoodDeeds.space connects neighbors to recognize everyday kindness with public Kudos, share local resources and events, and find or list community volunteers ready to help.
+            GoodDeeds.space is a welcoming, ad-free place to celebrate everyday positivity with Kudos, build genuine human connections, discover trusted resources, and connect with volunteers ready to help.
           </p>
           <div class="flex flex-wrap gap-2.5 pt-1">
             <a href="/#/feed" class="landing-hero-cta px-5 py-2.5 rounded-full font-extrabold text-sm bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-sm shadow-amber-500/20 transition inline-flex items-center justify-center">
@@ -324,7 +328,6 @@
             </div>
             <div class="flex items-center gap-2">
               <span id="landing-mode-helper-label" class="text-[11px] font-semibold text-slate-600 hidden sm:inline">Prefer asking in plain English? Switch to <button type="button" onclick="switchSearchMode('landing', 'chat')" class="chat-chip-btn text-indigo-700 hover:text-indigo-900 font-extrabold underline underline-offset-2">Ask in Chat</button></span>
-              <button type="button" id="btn-landing-chat-expand" onclick="toggleChatAreaExpand('landing')" class="hidden chat-chip-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition">⤢ Expand Chat</button>
               <button type="button" id="btn-landing-chat-reset" onclick="clearChatSearch('landing')" class="chat-chip-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">Reset Search</button>
             </div>
           </div>
@@ -396,13 +399,13 @@
 
           <!-- Conversational Chat Search Pane (Landing) -->
           <div id="landing-chat-search-pane" class="hidden space-y-2.5 pt-1">
-            <div class="flex flex-wrap items-center gap-1.5 overflow-x-auto scrollbar-none">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span class="text-[11px] font-black uppercase tracking-wider text-indigo-700 pr-1 shrink-0">Try asking:</span>
-              <button type="button" onclick="askChatPromptChip('landing', 'What upcoming events are scheduled?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50/80 hover:bg-indigo-100 text-indigo-900 border border-indigo-200/80 transition">📅 Upcoming events</button>
-              <button type="button" onclick="askChatPromptChip('landing', 'Are there any mental health or wellness resources?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-teal-50/80 hover:bg-teal-100 text-teal-900 border border-teal-200/80 transition">🧠 Mental health resources</button>
-              <button type="button" onclick="askChatPromptChip('landing', 'What legal, financial, or mutual aid resources are available?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-violet-50/80 hover:bg-violet-100 text-violet-900 border border-violet-200/80 transition">⚖️ Legal &amp; community aid</button>
-              <button type="button" onclick="askChatPromptChip('landing', 'Show recent community Kudos')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50/80 hover:bg-amber-100 text-amber-900 border border-amber-200/80 transition">🌟 Recent Kudos</button>
-              <button type="button" onclick="askChatPromptChip('landing', 'Which Community Spaces can I join?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300/80 transition">👥 Community Spaces</button>
+              <button type="button" onclick="askChatPromptChip('landing', 'What upcoming events are scheduled?')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-indigo-50/80 hover:bg-indigo-100 text-indigo-900 border border-indigo-200/80 transition">📅 What upcoming events are scheduled?</button>
+              <button type="button" onclick="askChatPromptChip('landing', 'Are there any mental health classes or wellness resources?')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-teal-50/80 hover:bg-teal-100 text-teal-900 border border-teal-200/80 transition">🧠 Are there any mental health classes or wellness resources?</button>
+              <button type="button" onclick="askChatPromptChip('landing', 'What legal, financial, or mutual aid resources are available?')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-violet-50/80 hover:bg-violet-100 text-violet-900 border border-violet-200/80 transition">⚖️ What legal, financial, or mutual aid resources are available?</button>
+              <button type="button" onclick="askChatPromptChip('landing', 'Show recent community Kudos')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-amber-50/80 hover:bg-amber-100 text-amber-900 border border-amber-200/80 transition">🌟 Show recent community Kudos</button>
+              <button type="button" onclick="askChatPromptChip('landing', 'Which Community Spaces can I join?')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300/80 transition">👥 Which Community Spaces can I join?</button>
             </div>
 
             <div id="landing-chat-messages" class="max-h-[36rem] resize-y overflow-y-auto space-y-2.5 bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5" aria-live="polite">
@@ -475,11 +478,6 @@
           </div>
           <div class="flex items-center gap-2">
             <span id="feed-mode-helper-label" class="text-[11px] font-semibold text-slate-600 hidden sm:inline">Prefer asking in plain English? Switch to <button type="button" onclick="switchSearchMode('feed', 'chat')" class="chat-chip-btn text-indigo-700 hover:text-indigo-900 font-extrabold underline underline-offset-2">Ask in Chat</button></span>
-            <select id="feed-chat-scope-select" aria-label="Chat Search Scope" class="hidden chat-scope-select px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 font-bold text-xs text-slate-700 cursor-pointer focus:border-indigo-600">
-              <option value="all">🌐 Search All Spaces</option>
-              <option value="my_spaces">⭐ My Joined Spaces Only</option>
-            </select>
-            <button type="button" id="btn-feed-chat-expand" onclick="toggleChatAreaExpand('feed')" class="hidden chat-chip-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition">⤢ Expand Chat</button>
             <button type="button" id="btn-feed-chat-reset" onclick="clearChatSearch('feed')" class="chat-chip-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">Reset Search</button>
           </div>
         </div>
@@ -560,13 +558,13 @@
 
         <!-- Conversational Chat Search Pane (Community Feed) -->
         <div id="feed-chat-search-pane" class="hidden space-y-2.5 pt-1">
-          <div class="flex flex-wrap items-center gap-1.5 overflow-x-auto scrollbar-none">
+          <div class="flex flex-wrap items-center gap-1.5">
             <span class="text-[11px] font-black uppercase tracking-wider text-indigo-700 pr-1 shrink-0">Try asking:</span>
-            <button type="button" onclick="askChatPromptChip('feed', 'What upcoming events are scheduled?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50/80 hover:bg-indigo-100 text-indigo-900 border border-indigo-200/80 transition">📅 Upcoming events</button>
-            <button type="button" onclick="askChatPromptChip('feed', 'Are there any mental health or wellness resources?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-teal-50/80 hover:bg-teal-100 text-teal-900 border border-teal-200/80 transition">🧠 Mental health resources</button>
-            <button type="button" onclick="askChatPromptChip('feed', 'What legal, financial, or mutual aid resources are available?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-violet-50/80 hover:bg-violet-100 text-violet-900 border border-violet-200/80 transition">⚖️ Legal &amp; community aid</button>
-            <button type="button" onclick="askChatPromptChip('feed', 'Show recent community Kudos')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50/80 hover:bg-amber-100 text-amber-900 border border-amber-200/80 transition">🌟 Recent Kudos</button>
-            <button type="button" onclick="askChatPromptChip('feed', 'Which Community Spaces can I join?')" class="chat-chip-btn shrink-0 px-2.5 py-1 rounded-full text-xs font-bold bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300/80 transition">👥 Community Spaces</button>
+            <button type="button" onclick="askChatPromptChip('feed', 'What upcoming events are scheduled?')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-indigo-50/80 hover:bg-indigo-100 text-indigo-900 border border-indigo-200/80 transition">📅 What upcoming events are scheduled?</button>
+            <button type="button" onclick="askChatPromptChip('feed', 'Are there any mental health classes or wellness resources?')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-teal-50/80 hover:bg-teal-100 text-teal-900 border border-teal-200/80 transition">🧠 Are there any mental health classes or wellness resources?</button>
+            <button type="button" onclick="askChatPromptChip('feed', 'What legal, financial, or mutual aid resources are available?')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-violet-50/80 hover:bg-violet-100 text-violet-900 border border-violet-200/80 transition">⚖️ What legal, financial, or mutual aid resources are available?</button>
+            <button type="button" onclick="askChatPromptChip('feed', 'Show recent community Kudos')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-amber-50/80 hover:bg-amber-100 text-amber-900 border border-amber-200/80 transition">🌟 Show recent community Kudos</button>
+            <button type="button" onclick="askChatPromptChip('feed', 'Which Community Spaces can I join?')" class="chat-chip-btn px-3 py-1.5 rounded-full text-xs font-bold bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300/80 transition">👥 Which Community Spaces can I join?</button>
           </div>
 
           <div id="feed-chat-messages" class="max-h-[36rem] resize-y overflow-y-auto space-y-2.5 bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5" aria-live="polite">
@@ -653,6 +651,9 @@
       <div id="group-detail-header" class="bg-white p-8 sm:p-10 rounded-3xl border-2 border-stone-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
       </div>
 
+      <!-- Contextual 988 Crisis & Safety Support Header (shown on NAMI & Mental Health Spaces) -->
+      <div id="group-crisis-safety-banner" class="hidden"></div>
+
       <!-- Responsive Layout: Left column for tabs/panes, Right column for calendar widget -->
       <div id="group-detail-layout" class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
         <div id="group-main-content-col" class="lg:col-span-3 col-span-full space-y-6">
@@ -684,12 +685,7 @@
       <!-- Tab Content 1: Chat Board -->
       <div id="gcontent-chat" class="space-y-4 animate-fadeIn">
         <div class="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-sm space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="text-xl font-extrabold text-slate-900 tracking-tight">💬 Chat Board</h3>
-            <button type="button" id="btn-group-chat-expand" onclick="toggleSpaceChatExpand()" class="px-3 py-1 rounded-xl text-xs font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition touch-target shrink-0" title="Toggle compact Space header to give more vertical room for Chat Board messages">
-              ⤢ Expand Chat Area
-            </button>
-          </div>
+          <h3 class="text-xl font-extrabold text-slate-900 tracking-tight">💬 Chat Board</h3>
           <form onsubmit="event.preventDefault(); sendGroupChat();" class="space-y-2.5">
             <div class="flex flex-col sm:flex-row gap-3">
               <div class="relative flex-1">
@@ -1016,12 +1012,102 @@
           <h1 class="text-3xl sm:text-4xl font-black text-stone-950">🛡️ Content Moderation Queue</h1>
           <p class="text-stone-700 font-medium text-lg">Review community-reported posts, kudos, comments, and chat messages. Dismiss false reports or remove harmful content and suspend bad actors.</p>
         </div>
-        <button onclick="loadModerationQueue()" class="px-6 py-3 bg-stone-900 hover:bg-black text-white font-black text-base rounded-xl shadow touch-target">
-          🔄 Refresh Queue
-        </button>
+        <div class="flex flex-wrap gap-2.5 shrink-0">
+          <a href="/#/analytics" class="px-5 py-3 bg-teal-700 hover:bg-teal-800 text-white font-black text-sm sm:text-base rounded-xl shadow touch-target inline-flex items-center">
+            📊 Site Analytics
+          </a>
+          <button onclick="loadModerationQueue()" class="px-6 py-3 bg-stone-900 hover:bg-black text-white font-black text-sm sm:text-base rounded-xl shadow touch-target">
+            🔄 Refresh Queue
+          </button>
+        </div>
       </div>
 
       <div id="moderation-queue-list" class="space-y-4"></div>
+    </section>
+
+    <!-- ================== VIEW: SITE ADMIN FIRST-PARTY ANALYTICS ================== -->
+    <section id="view-analytics" class="hidden space-y-6">
+      <div class="volunteer-hero-surface p-6 sm:p-8 rounded-3xl flex flex-col lg:flex-row justify-between items-start lg:items-center gap-5">
+        <div class="space-y-2 max-w-2xl">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-3 py-1 bg-teal-700 text-white font-extrabold text-[11px] rounded-full uppercase tracking-wider">Site Admin Insights</span>
+            <span class="px-3 py-1 bg-white/90 text-teal-900 border border-teal-200 font-bold text-[11px] rounded-full">🔒 1st-Party · Privacy-First · Zero Ad Tracking</span>
+          </div>
+          <h1 class="text-3xl sm:text-4xl font-black text-stone-950 font-heading tracking-tight">📊 Community Analytics</h1>
+          <p class="text-stone-600 font-medium text-sm sm:text-base">Track page views, daily unique visitors, active Spaces, and member engagement—stored locally with rotating daily hashes and zero third-party trackers.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <div id="analytics-range-group" class="inline-flex items-center bg-white border border-stone-200/90 rounded-xl p-1 gap-1 shadow-xs">
+            <button type="button" data-days="1" onclick="setAnalyticsDays(1)" class="analytics-range-btn px-3 py-1.5 rounded-lg text-xs font-extrabold text-stone-600 hover:bg-stone-100 transition">24h</button>
+            <button type="button" data-days="7" onclick="setAnalyticsDays(7)" class="analytics-range-btn px-3 py-1.5 rounded-lg text-xs font-extrabold bg-teal-700 text-white shadow-xs transition">7d</button>
+            <button type="button" data-days="30" onclick="setAnalyticsDays(30)" class="analytics-range-btn px-3 py-1.5 rounded-lg text-xs font-extrabold text-stone-600 hover:bg-stone-100 transition">30d</button>
+            <button type="button" data-days="90" onclick="setAnalyticsDays(90)" class="analytics-range-btn px-3 py-1.5 rounded-lg text-xs font-extrabold text-stone-600 hover:bg-stone-100 transition">90d</button>
+          </div>
+          <button type="button" onclick="loadAnalyticsDashboard()" class="analytics-range-btn px-3.5 py-2 rounded-xl bg-white hover:bg-stone-100 border border-stone-200 text-stone-800 text-xs font-extrabold transition">
+            🔄 Refresh
+          </button>
+          <button type="button" id="btn-export-analytics-csv" onclick="exportAnalyticsCsv()" class="analytics-range-btn px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-black text-white text-xs font-extrabold transition">
+            ⬇️ Export CSV
+          </button>
+          <a href="/#/moderation" class="analytics-range-btn px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-extrabold transition inline-flex items-center">
+            🛡️ Moderation
+          </a>
+        </div>
+      </div>
+
+      <!-- KPI Summary Cards -->
+      <div id="analytics-kpi-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+
+      <!-- Engagement Highlights Strip -->
+      <div id="analytics-highlights-strip" class="flex flex-wrap items-center gap-2.5"></div>
+
+      <!-- Daily / Hourly Trend Chart -->
+      <div class="gd-surface-card p-5 sm:p-6 rounded-2xl space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-lg font-black text-stone-900 font-heading">Traffic &amp; Engagement Trend</h2>
+            <p id="analytics-trend-subtitle" class="text-xs font-medium text-stone-500">Page views and member actions over time (UTC)</p>
+          </div>
+          <div class="flex items-center gap-4 text-xs font-bold text-stone-600">
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-teal-600 inline-block"></span>Page Views</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-amber-500 inline-block"></span>Member Actions</span>
+          </div>
+        </div>
+        <div id="analytics-trend-chart" class="w-full overflow-x-auto"></div>
+      </div>
+
+      <!-- 2-Column Breakdowns -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="gd-surface-card p-5 sm:p-6 rounded-2xl space-y-3">
+          <h2 class="text-base font-black text-stone-900 font-heading">📄 Top Pages &amp; Routes</h2>
+          <div id="analytics-top-pages" class="space-y-2.5"></div>
+        </div>
+        <div class="gd-surface-card p-5 sm:p-6 rounded-2xl space-y-3">
+          <h2 class="text-base font-black text-stone-900 font-heading">⚡ User Activity Breakdown</h2>
+          <div id="analytics-activity-breakdown" class="space-y-2.5"></div>
+        </div>
+        <div class="gd-surface-card p-5 sm:p-6 rounded-2xl space-y-3">
+          <h2 class="text-base font-black text-stone-900 font-heading">👥 Most Active Spaces</h2>
+          <div id="analytics-top-spaces" class="space-y-2.5"></div>
+        </div>
+        <div class="gd-surface-card p-5 sm:p-6 rounded-2xl space-y-3">
+          <h2 class="text-base font-black text-stone-900 font-heading">🌐 Devices &amp; Traffic Sources</h2>
+          <div id="analytics-devices-referrers" class="space-y-4"></div>
+        </div>
+      </div>
+
+      <!-- Recent Activity Stream -->
+      <div class="gd-surface-card p-5 sm:p-6 rounded-2xl space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 class="text-base font-black text-stone-900 font-heading">🕒 Recent Activity Stream</h2>
+          <div id="analytics-recent-filter-group" class="inline-flex items-center bg-stone-100 rounded-xl p-1 gap-1">
+            <button type="button" data-filter="all" onclick="setAnalyticsRecentFilter('all')" class="analytics-range-btn px-3 py-1 rounded-lg text-xs font-extrabold bg-white text-stone-900 shadow-xs transition">All</button>
+            <button type="button" data-filter="views" onclick="setAnalyticsRecentFilter('views')" class="analytics-range-btn px-3 py-1 rounded-lg text-xs font-extrabold text-stone-600 hover:text-stone-900 transition">Page Views</button>
+            <button type="button" data-filter="actions" onclick="setAnalyticsRecentFilter('actions')" class="analytics-range-btn px-3 py-1 rounded-lg text-xs font-extrabold text-stone-600 hover:text-stone-900 transition">User Actions</button>
+          </div>
+        </div>
+        <div id="analytics-recent-activity" class="overflow-x-auto"></div>
+      </div>
     </section>
 
     <!-- ================== VIEW 8: SOURCE CODE BROWSER ================== -->
@@ -1106,7 +1192,7 @@
     </section>
 
     <!-- ================== VIEW: FULL-PAGE CREATE POST COMPOSER ================== -->
-    <section id="view-create-post" class="hidden max-w-6xl mx-auto space-y-6 animate-fadeIn">
+    <section id="view-create-post" class="hidden max-w-4xl mx-auto space-y-6 animate-fadeIn">
       <!-- Composer Page Header Card -->
       <div class="bg-white px-6 py-5 sm:px-8 sm:py-6 rounded-3xl border border-slate-200/90 shadow-sm relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div class="space-y-1.5 pr-10 sm:pr-0">
@@ -1123,244 +1209,247 @@
         <button type="button" id="btn-dismiss-create-post" onclick="closeModal('modal-post')" class="absolute top-4 right-4 sm:static w-10 h-10 rounded-full flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 text-xl font-black transition touch-target shrink-0" aria-label="Close post composer" title="Cancel and go back">✕</button>
       </div>
 
-      <!-- STEP 1: SPACIOUS TWO-COLUMN COMPOSER -->
-      <div id="post-step-1" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <!-- Left Primary Column: Post Type, Title, Rich Story & Attachments -->
-        <div class="lg:col-span-8 space-y-6">
-          <!-- Card 1: Essentials & Rich Story Editor -->
-          <div class="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm space-y-6">
-            <!-- Multi-Select Post Type Checkboxes -->
-            <div id="post-subtype-selector">
-              <label class="block font-bold text-slate-700 text-sm mb-1">Post Type(s) <span class="text-red-500">*</span> <span class="text-slate-400 font-normal text-xs">(Select all that apply — e.g. Event + Resource, or General Post + Resource)</span></label>
-              <div class="flex flex-wrap gap-3 pt-1">
-                <label class="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-indigo-50/60 cursor-pointer font-bold text-sm text-slate-700 transition shadow-2xs">
-                  <input type="checkbox" id="post-subtype-chk-general" name="post_subtype" value="GENERAL" checked onchange="togglePostSubtype(this)" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500">
-                  <span>📝 General Post</span>
-                </label>
-                <label class="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-rose-50/60 cursor-pointer font-bold text-sm text-slate-700 transition shadow-2xs">
-                  <input type="checkbox" id="post-subtype-chk-event" name="post_subtype" value="EVENT" onchange="togglePostSubtype(this)" class="w-4 h-4 rounded text-rose-600 focus:ring-rose-500">
-                  <span>📅 Community Event</span>
-                </label>
-                <label class="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-teal-50/60 cursor-pointer font-bold text-sm text-slate-700 transition shadow-2xs">
-                  <input type="checkbox" id="post-subtype-chk-resource" name="post_subtype" value="RESOURCE" onchange="togglePostSubtype(this)" class="w-4 h-4 rounded text-teal-600 focus:ring-teal-500">
-                  <span>📚 Community Resource</span>
-                </label>
-              </div>
-            </div>
-
-            <!-- Event Date & Optional Time Picker (Shown only when Community Event selected) -->
-            <div id="post-event-date-container" class="hidden p-4 rounded-2xl bg-rose-50/60 border border-rose-200/80 animate-fadeIn">
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label class="block font-bold text-slate-800 text-sm mb-1">Event Date <span class="text-red-500">*</span></label>
-                  <p class="text-xs text-slate-500 font-medium mb-1.5">Scheduled date when this community event will take place.</p>
-                  <input type="date" id="post-event-date" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-bold text-base bg-white focus:border-indigo-600 transition cursor-pointer">
-                </div>
-                <div>
-                  <label class="block font-bold text-slate-800 text-sm mb-1">Event Time <span class="text-slate-400 font-normal text-xs">(Optional)</span></label>
-                  <p class="text-xs text-slate-500 font-medium mb-1.5">Start time or range (e.g. 2:00 PM or 10:00 AM - 12:00 PM).</p>
-                  <input type="text" id="post-event-time" list="post-event-time-options" placeholder="e.g. 2:00 PM (Optional)" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-bold text-base bg-white focus:border-indigo-600 transition">
-                  <datalist id="post-event-time-options">
-                    <option value="9:00 AM"></option>
-                    <option value="10:00 AM"></option>
-                    <option value="11:00 AM"></option>
-                    <option value="12:00 PM"></option>
-                    <option value="1:00 PM"></option>
-                    <option value="2:00 PM"></option>
-                    <option value="3:00 PM"></option>
-                    <option value="4:00 PM"></option>
-                    <option value="5:00 PM"></option>
-                    <option value="6:00 PM"></option>
-                    <option value="7:00 PM"></option>
-                  </datalist>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label for="post-input-title" class="block font-bold text-slate-700 text-sm mb-1.5">Title <span class="text-red-500">*</span></label>
-              <input type="text" id="post-input-title" required placeholder="e.g. Free Senior Tutoring & Mentorship Workshop" class="w-full px-4 py-3.5 rounded-xl border border-slate-300 font-semibold text-base sm:text-lg bg-slate-50 focus:bg-white focus:border-indigo-600 transition">
-            </div>
-
-            <div>
-              <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                <label for="post-input-content" class="block font-bold text-slate-700 text-sm">Description <span class="text-slate-400 font-normal text-xs">*(Your story, event details, or resource guide)*</span> <span class="text-red-500">*</span></label>
-                <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs font-bold">
-                  <button type="button" id="btn-post-editor-write" onclick="switchPostEditorMode('write')" class="rte-toolbar-btn px-2.5 py-1 rounded-md bg-white text-indigo-700 shadow-2xs transition">✏️ Write</button>
-                  <button type="button" id="btn-post-editor-preview" onclick="switchPostEditorMode('preview')" class="rte-toolbar-btn px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 transition">👁️ Preview</button>
-                </div>
-              </div>
-
-              <div id="post-rich-editor-frame" class="rounded-xl border border-slate-300 bg-slate-50 focus-within:bg-white focus-within:border-indigo-600 transition overflow-hidden">
-                <!-- Formatting Toolbar -->
-                <div id="post-format-toolbar" class="flex flex-wrap items-center gap-1 px-3 py-2 bg-slate-100/90 border-b border-slate-200" role="toolbar" aria-label="Text formatting toolbar">
-                  <button type="button" onclick="applyPostFormat('bold')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-black text-sm transition" title="Bold (Ctrl+B)" aria-label="Bold">B</button>
-                  <button type="button" onclick="applyPostFormat('italic')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 italic font-serif font-bold text-sm transition" title="Italic (Ctrl+I)" aria-label="Italic">I</button>
-                  <button type="button" onclick="applyPostFormat('underline')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 underline font-bold text-sm transition" title="Underline (Ctrl+U)" aria-label="Underline">U</button>
-                  <span class="w-px h-4 bg-slate-300 mx-0.5" aria-hidden="true"></span>
-                  <button type="button" onclick="applyPostFormat('heading')" class="rte-toolbar-btn px-2 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-extrabold text-xs transition" title="Heading" aria-label="Heading">H</button>
-                  <button type="button" onclick="applyPostFormat('bullet')" class="rte-toolbar-btn px-2 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-bold text-xs transition" title="Bullet List" aria-label="Bullet List">• List</button>
-                  <button type="button" onclick="applyPostFormat('numbered')" class="rte-toolbar-btn px-2 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-bold text-xs transition" title="Numbered List" aria-label="Numbered List">1. List</button>
-                  <button type="button" onclick="applyPostFormat('quote')" class="rte-toolbar-btn px-2 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-bold text-xs transition" title="Quote" aria-label="Quote">❝ Quote</button>
-                  <span class="w-px h-4 bg-slate-300 mx-0.5" aria-hidden="true"></span>
-                  <button type="button" id="btn-post-insert-link" onclick="openPostLinkPopover()" class="rte-toolbar-btn px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs transition inline-flex items-center gap-1 shadow-2xs" title="Insert Hyperlink (Ctrl+K)" aria-label="Insert Hyperlink">
-                    <span>🔗</span><span>Add Link</span>
-                  </button>
-                </div>
-
-                <!-- Inline Insert Hyperlink Bar -->
-                <div id="post-insert-link-popover" class="hidden px-3 py-2.5 bg-indigo-50/90 border-b border-indigo-200 space-y-2 animate-fadeIn">
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input type="text" id="post-link-text-input" placeholder="Link text (e.g. Sign Up Form)" class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-sm font-medium text-slate-800 focus:border-indigo-600 focus:outline-none">
-                    <input type="url" id="post-link-url-input" placeholder="https://example.com" class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-sm font-medium text-slate-800 focus:border-indigo-600 focus:outline-none">
-                  </div>
-                  <div class="flex items-center justify-end gap-2">
-                    <button type="button" onclick="closePostLinkPopover()" class="rte-toolbar-btn px-3 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-bold transition">Cancel</button>
-                    <button type="button" id="btn-confirm-insert-post-link" onclick="confirmInsertPostLink()" class="rte-toolbar-btn px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-2xs transition">Insert Hyperlink</button>
-                  </div>
-                </div>
-
-                <textarea id="post-input-content" required rows="9" placeholder="Share your experience, wisdom, or detailed announcements... Highlight text to format or add hyperlinks, or paste any URL." class="w-full px-4 py-3.5 font-medium text-base bg-transparent focus:outline-none resize-y border-0"></textarea>
-                <div id="post-editor-live-preview" class="hidden px-4 py-3.5 min-h-[220px] bg-white text-base text-slate-700 font-medium leading-relaxed post-rich-content"></div>
-              </div>
-              <p class="text-xs text-slate-400 font-medium mt-1.5">Supports <strong>bold</strong>, <em>italic</em>, lists, quotes, <strong>🔗 Add Link</strong> hyperlinks, and auto-clickable URLs.</p>
+      <!-- STEP 1: FOCUSED SINGLE-COLUMN COMPOSER -->
+      <div id="post-step-1" class="space-y-6">
+        <!-- Card 1: Essentials & Rich Story Editor -->
+        <div class="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm space-y-6">
+          <!-- Multi-Select Post Type Checkboxes -->
+          <div id="post-subtype-selector">
+            <label class="block font-bold text-slate-700 text-sm mb-1">Post Type(s) <span class="text-red-500">*</span> <span class="text-slate-400 font-normal text-xs">(Select all that apply — e.g. Event + Resource, or General Post + Resource)</span></label>
+            <div class="flex flex-wrap gap-3 pt-1">
+              <label class="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-indigo-50/60 cursor-pointer font-bold text-sm text-slate-700 transition shadow-2xs">
+                <input type="checkbox" id="post-subtype-chk-general" name="post_subtype" value="GENERAL" checked onchange="togglePostSubtype(this)" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500">
+                <span>📝 General Post</span>
+              </label>
+              <label class="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-rose-50/60 cursor-pointer font-bold text-sm text-slate-700 transition shadow-2xs">
+                <input type="checkbox" id="post-subtype-chk-event" name="post_subtype" value="EVENT" onchange="togglePostSubtype(this)" class="w-4 h-4 rounded text-rose-600 focus:ring-rose-500">
+                <span>📅 Community Event</span>
+              </label>
+              <label class="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-teal-50/60 cursor-pointer font-bold text-sm text-slate-700 transition shadow-2xs">
+                <input type="checkbox" id="post-subtype-chk-resource" name="post_subtype" value="RESOURCE" onchange="togglePostSubtype(this)" class="w-4 h-4 rounded text-teal-600 focus:ring-teal-500">
+                <span>📚 Community Resource</span>
+              </label>
             </div>
           </div>
 
-          <!-- Card 2: Attachments (Links & Downloadable Files) -->
-          <div class="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm space-y-5">
-            <div>
-              <h2 class="text-lg font-extrabold text-slate-900 tracking-tight">📎 Attachments &amp; Reference Links <span class="text-slate-400 font-medium text-xs">(Optional)</span></h2>
-              <p class="text-xs text-slate-500 font-medium mt-0.5">Include helpful web links or upload flyers, PDFs, and guides.</p>
+          <!-- Event Date & Optional Time Picker (Shown only when Community Event selected) -->
+          <div id="post-event-date-container" class="hidden p-4 rounded-2xl bg-rose-50/60 border border-rose-200/80 animate-fadeIn">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block font-bold text-slate-800 text-sm mb-1">Event Date <span class="text-red-500">*</span></label>
+                <p class="text-xs text-slate-500 font-medium mb-1.5">Scheduled date when this community event will take place.</p>
+                <input type="date" id="post-event-date" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-bold text-base bg-white focus:border-indigo-600 transition cursor-pointer">
+              </div>
+              <div>
+                <label class="block font-bold text-slate-800 text-sm mb-1">Event Time <span class="text-slate-400 font-normal text-xs">(Optional)</span></label>
+                <p class="text-xs text-slate-500 font-medium mb-1.5">Start time or range (e.g. 2:00 PM or 10:00 AM - 12:00 PM).</p>
+                <input type="text" id="post-event-time" list="post-event-time-options" placeholder="e.g. 2:00 PM (Optional)" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-bold text-base bg-white focus:border-indigo-600 transition">
+                <datalist id="post-event-time-options">
+                  <option value="9:00 AM"></option>
+                  <option value="10:00 AM"></option>
+                  <option value="11:00 AM"></option>
+                  <option value="12:00 PM"></option>
+                  <option value="1:00 PM"></option>
+                  <option value="2:00 PM"></option>
+                  <option value="3:00 PM"></option>
+                  <option value="4:00 PM"></option>
+                  <option value="5:00 PM"></option>
+                  <option value="6:00 PM"></option>
+                  <option value="7:00 PM"></option>
+                </datalist>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label for="post-input-title" class="block font-bold text-slate-700 text-sm mb-1.5">Title <span class="text-red-500">*</span></label>
+            <input type="text" id="post-input-title" required placeholder="e.g. Free Senior Tutoring & Mentorship Workshop" class="w-full px-4 py-3.5 rounded-xl border border-slate-300 font-semibold text-base sm:text-lg bg-slate-50 focus:bg-white focus:border-indigo-600 transition">
+          </div>
+
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <label for="post-input-content" class="block font-bold text-slate-700 text-sm">Description <span class="text-slate-400 font-normal text-xs">*(Your story, event details, or resource guide)*</span> <span class="text-red-500">*</span></label>
+              <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs font-bold">
+                <button type="button" id="btn-post-editor-write" onclick="switchPostEditorMode('write')" class="rte-toolbar-btn px-2.5 py-1 rounded-md bg-white text-indigo-700 shadow-2xs transition">✏️ Write</button>
+                <button type="button" id="btn-post-editor-preview" onclick="switchPostEditorMode('preview')" class="rte-toolbar-btn px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 transition">👁️ Preview</button>
+              </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-              <div class="space-y-2.5">
-                <label class="block font-bold text-slate-700 text-sm">Web Links</label>
-                <div id="post-links-list" class="space-y-2.5">
-                  <div class="flex gap-2">
-                    <input type="url" id="post-input-url" oninput="updatePostResourceNudge()" placeholder="https://example.com/resource-link" class="post-link-input flex-1 px-4 py-3 rounded-xl border border-slate-300 font-medium text-sm bg-slate-50 focus:bg-white focus:border-indigo-600 transition">
-                  </div>
-                </div>
-                <button type="button" onclick="addPostLinkField()" class="rte-toolbar-btn px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl transition inline-flex items-center space-x-1">
-                  <span>+ Add More Links</span>
+            <div id="post-rich-editor-frame" class="rounded-xl border border-slate-300 bg-slate-50 focus-within:bg-white focus-within:border-indigo-600 transition overflow-hidden">
+              <!-- Formatting Toolbar -->
+              <div id="post-format-toolbar" class="flex flex-wrap items-center gap-1 px-3 py-2 bg-slate-100/90 border-b border-slate-200" role="toolbar" aria-label="Text formatting toolbar">
+                <button type="button" onclick="applyPostFormat('bold')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-black text-sm transition" title="Bold (Ctrl+B)" aria-label="Bold">B</button>
+                <button type="button" onclick="applyPostFormat('italic')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 italic font-serif font-bold text-sm transition" title="Italic (Ctrl+I)" aria-label="Italic">I</button>
+                <button type="button" onclick="applyPostFormat('underline')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 underline font-bold text-sm transition" title="Underline (Ctrl+U)" aria-label="Underline">U</button>
+                <span class="w-px h-4 bg-slate-300 mx-0.5" aria-hidden="true"></span>
+                <button type="button" onclick="applyPostFormat('heading')" class="rte-toolbar-btn px-2 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-extrabold text-xs transition" title="Heading" aria-label="Heading">H</button>
+                <button type="button" onclick="applyPostFormat('bullet')" class="rte-toolbar-btn px-2 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-bold text-xs transition" title="Bullet List" aria-label="Bullet List">• List</button>
+                <button type="button" onclick="applyPostFormat('numbered')" class="rte-toolbar-btn px-2 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-bold text-xs transition" title="Numbered List" aria-label="Numbered List">1. List</button>
+                <button type="button" onclick="applyPostFormat('quote')" class="rte-toolbar-btn px-2 py-1 rounded-lg hover:bg-white text-slate-700 hover:text-indigo-700 font-bold text-xs transition" title="Quote" aria-label="Quote">❝ Quote</button>
+                <span class="w-px h-4 bg-slate-300 mx-0.5" aria-hidden="true"></span>
+                <button type="button" id="btn-post-insert-link" onclick="openPostLinkPopover()" class="rte-toolbar-btn px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs transition inline-flex items-center gap-1 shadow-2xs" title="Insert Hyperlink (Ctrl+K)" aria-label="Insert Hyperlink">
+                  <span>🔗</span><span>Add Link</span>
                 </button>
               </div>
 
-              <div class="space-y-2.5">
-                <label class="block font-bold text-slate-700 text-sm">Files &amp; Flyers</label>
-                <div class="border-2 border-dashed border-slate-300 hover:border-indigo-500 rounded-2xl p-5 bg-slate-50 transition text-center cursor-pointer relative">
-                  <input type="file" id="post-file-input" multiple onchange="handlePostFilesSelect(event)" class="absolute inset-0 opacity-0 cursor-pointer w-full h-full">
-                  <div class="space-y-1 pointer-events-none">
-                    <span class="text-2xl block">📁</span>
-                    <span class="font-bold text-sm text-slate-700 block">Choose Files or Drag &amp; Drop</span>
-                    <span class="text-xs text-slate-400 block font-medium">*(Attach downloadable guides, flyers, or images)*</span>
-                  </div>
+              <!-- Inline Insert Hyperlink Bar -->
+              <div id="post-insert-link-popover" class="hidden px-3 py-2.5 bg-indigo-50/90 border-b border-indigo-200 space-y-2 animate-fadeIn">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input type="text" id="post-link-text-input" placeholder="Link text (e.g. Sign Up Form)" class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-sm font-medium text-slate-800 focus:border-indigo-600 focus:outline-none">
+                  <input type="url" id="post-link-url-input" placeholder="https://example.com" class="px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-sm font-medium text-slate-800 focus:border-indigo-600 focus:outline-none">
                 </div>
-                <div id="post-files-preview" class="space-y-2 pt-1"></div>
+                <div class="flex items-center justify-end gap-2">
+                  <button type="button" onclick="closePostLinkPopover()" class="rte-toolbar-btn px-3 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-bold transition">Cancel</button>
+                  <button type="button" id="btn-confirm-insert-post-link" onclick="confirmInsertPostLink()" class="rte-toolbar-btn px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-2xs transition">Insert Hyperlink</button>
+                </div>
               </div>
-            </div>
 
-            <!-- Gentle Smart Nudge to Optionally Dual-Tag as Community Resource -->
-            <div id="post-resource-nudge" class="hidden px-4 py-3 rounded-2xl bg-teal-50/90 border border-teal-200 flex flex-wrap items-center justify-between gap-2.5 text-xs animate-fadeIn">
-              <span class="font-semibold text-teal-950">💡 Sharing a reusable guide, article, or flyer? You can also list this under <strong>📚 Community Resources</strong>.</span>
-              <button type="button" id="btn-enable-resource-tag-nudge" onclick="enablePostResourceTagFromNudge()" class="rte-toolbar-btn px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs shadow-2xs transition shrink-0">+ Also Tag as 📚 Community Resource</button>
+              <textarea id="post-input-content" required rows="9" placeholder="Share your experience, wisdom, or detailed announcements... Highlight text to format or add hyperlinks, or paste any URL." class="w-full px-4 py-3.5 font-medium text-base bg-transparent focus:outline-none resize-y border-0"></textarea>
+              <div id="post-editor-live-preview" class="hidden px-4 py-3.5 min-h-[220px] bg-white text-base text-slate-700 font-medium leading-relaxed post-rich-content"></div>
             </div>
+            <p class="text-xs text-slate-400 font-medium mt-1.5">Supports <strong>bold</strong>, <em>italic</em>, lists, quotes, <strong>🔗 Add Link</strong> hyperlinks, and auto-clickable URLs.</p>
           </div>
         </div>
 
-        <!-- Right Sidebar Column: Spaces & Optional Discovery Metadata -->
-        <div class="lg:col-span-4 space-y-6">
-          <!-- Card 3: Associated Spaces -->
-          <div class="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-sm space-y-3">
+        <!-- Card 2: Discovery, Audience & Contact (Promoted into Main Column Flow) -->
+        <div id="post-discovery-card" class="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm space-y-5 transition">
+          <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <label class="block font-extrabold text-slate-900 text-base">👥 Tag Associated Spaces <span class="text-slate-400 font-medium text-xs">(Optional)</span></label>
-              <p class="text-xs text-slate-500 font-medium mt-0.5">Share directly with relevant Community Spaces.</p>
+              <h2 class="text-lg font-extrabold text-slate-900 tracking-tight">🔎 Help People Find This &amp; Reach You</h2>
+              <p id="post-discovery-subtitle" class="text-xs text-slate-500 font-medium mt-0.5">Adding a category, audience, area, and contact helps community members discover this in search and know how to connect.</p>
             </div>
-            <div id="post-groups-list" class="flex flex-wrap gap-2 max-h-52 overflow-y-auto p-3 bg-slate-50 rounded-2xl border border-slate-200"></div>
+            <span id="post-discovery-recommended-badge" class="hidden px-3 py-1 rounded-full text-xs font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200 shrink-0">⭐ Recommended for Events &amp; Resources</span>
           </div>
 
-          <!-- Card 4: Discovery, Audience & Contact Metadata -->
-          <div class="bg-white p-6 rounded-3xl border border-slate-200/90 shadow-sm space-y-4">
+          <div id="post-theme-field-container" class="hidden">
+            <label class="block font-bold text-slate-700 text-sm mb-1">Choose a Theme <span class="text-red-500">*</span></label>
+            <select id="post-input-theme" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-bold text-base bg-white focus:border-indigo-600 transition cursor-pointer touch-target">
+              <option value="Inspiring Stories">✨ Inspiring Stories</option>
+              <option value="Wellbeing & Care">🌱 Wellbeing & Care</option>
+              <option value="Skills & Learning">💡 Skills & Learning</option>
+              <option value="Community & Action">🤝 Community & Action</option>
+            </select>
+          </div>
+
+          <div id="post-category-field-container" class="space-y-2.5">
+            <label for="post-category" class="block font-bold text-slate-700 text-sm">Category</label>
+            <select id="post-category" onchange="handlePostCategoryChange()" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-semibold text-sm bg-slate-50 focus:bg-white focus:border-indigo-600 transition cursor-pointer">
+              <option value="">Select a category…</option>
+              <option value="Education &amp; Tutoring">📚 Education &amp; Tutoring</option>
+              <option value="Health &amp; Wellness">🌱 Health &amp; Wellness</option>
+              <option value="Food &amp; Mutual Aid">🥫 Food &amp; Mutual Aid</option>
+              <option value="Senior Support">👵 Senior Support</option>
+              <option value="Youth &amp; Mentorship">🎓 Youth &amp; Mentorship</option>
+              <option value="Housing &amp; Shelter">🏠 Housing &amp; Shelter</option>
+              <option value="Career &amp; Job Skills">💼 Career &amp; Job Skills</option>
+              <option value="Environment &amp; Sustainability">🌿 Environment &amp; Sustainability</option>
+              <option value="Arts, Culture &amp; Recreation">🎨 Arts, Culture &amp; Recreation</option>
+              <option value="Legal &amp; Financial Aid">⚖️ Legal &amp; Financial Aid</option>
+              <option value="Disability &amp; Accessibility">♿ Disability &amp; Accessibility</option>
+              <option value="General Community">🤝 General Community</option>
+              <option value="__custom__">✏️ Other (Custom category)…</option>
+            </select>
+            <div id="post-category-custom-wrap" class="hidden animate-fadeIn">
+              <input type="text" id="post-category-custom" placeholder="Enter a custom category (e.g., Mental Health, Pet Care, Neighborhood Safety)" class="w-full px-4 py-3 rounded-xl border border-indigo-300 font-medium text-sm bg-white focus:border-indigo-600 transition">
+            </div>
+            <div class="flex flex-wrap gap-2 pt-0.5">
+              <button type="button" data-category-preset="Education &amp; Tutoring" onclick="selectPostCategoryPreset('Education &amp; Tutoring')" class="rte-toolbar-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">📚 Education</button>
+              <button type="button" data-category-preset="Health &amp; Wellness" onclick="selectPostCategoryPreset('Health &amp; Wellness')" class="rte-toolbar-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">🌱 Wellness</button>
+              <button type="button" data-category-preset="Food &amp; Mutual Aid" onclick="selectPostCategoryPreset('Food &amp; Mutual Aid')" class="rte-toolbar-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">🥫 Mutual Aid</button>
+              <button type="button" data-category-preset="Senior Support" onclick="selectPostCategoryPreset('Senior Support')" class="rte-toolbar-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">👵 Seniors</button>
+              <button type="button" data-category-preset="Youth &amp; Mentorship" onclick="selectPostCategoryPreset('Youth &amp; Mentorship')" class="rte-toolbar-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">🎓 Youth</button>
+              <button type="button" data-category-preset="Environment &amp; Sustainability" onclick="selectPostCategoryPreset('Environment &amp; Sustainability')" class="rte-toolbar-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">🌿 Environment</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <h2 class="text-base font-extrabold text-slate-900">🔎 Discovery &amp; Coordination <span class="text-slate-400 font-medium text-xs">(Optional)</span></h2>
-              <p class="text-xs text-slate-500 font-medium mt-0.5">Helps community members search and filter effectively.</p>
-            </div>
-
-            <div id="post-theme-field-container" class="hidden">
-              <label class="block font-bold text-slate-700 text-sm mb-1">Choose a Theme <span class="text-red-500">*</span></label>
-              <select id="post-input-theme" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-bold text-base bg-white focus:border-indigo-600 transition cursor-pointer touch-target">
-                <option value="Inspiring Stories">✨ Inspiring Stories</option>
-                <option value="Wellbeing & Care">🌱 Wellbeing & Care</option>
-                <option value="Skills & Learning">💡 Skills & Learning</option>
-                <option value="Community & Action">🤝 Community & Action</option>
-              </select>
-            </div>
-
-            <div id="post-category-field-container" class="space-y-1.5">
-              <label for="post-category" class="block font-bold text-slate-700 text-sm">Category</label>
-              <input type="text" id="post-category" list="post-category-options" placeholder="e.g., Education &amp; Tutoring, Health &amp; Wellness..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium text-sm bg-slate-50 focus:bg-white focus:border-indigo-600 transition">
-              <datalist id="post-category-options">
-                <option value="Education &amp; Tutoring"></option>
-                <option value="Health &amp; Wellness"></option>
-                <option value="Food &amp; Mutual Aid"></option>
-                <option value="Senior Support"></option>
-                <option value="Youth &amp; Mentorship"></option>
-                <option value="Housing &amp; Shelter"></option>
-                <option value="Career &amp; Job Skills"></option>
-                <option value="Environment &amp; Sustainability"></option>
-                <option value="Arts, Culture &amp; Recreation"></option>
-                <option value="Legal &amp; Financial Aid"></option>
-                <option value="Disability &amp; Accessibility"></option>
-                <option value="General Community"></option>
-              </datalist>
-              <div class="flex flex-wrap gap-1.5 pt-1">
-                <button type="button" onclick="selectPostCategoryPreset('Education &amp; Tutoring')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">📚 Education</button>
-                <button type="button" onclick="selectPostCategoryPreset('Health &amp; Wellness')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">🌱 Wellness</button>
-                <button type="button" onclick="selectPostCategoryPreset('Food &amp; Mutual Aid')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">🥫 Mutual Aid</button>
-                <button type="button" onclick="selectPostCategoryPreset('Senior Support')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">👵 Seniors</button>
-                <button type="button" onclick="selectPostCategoryPreset('Youth &amp; Mentorship')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">🎓 Youth</button>
-                <button type="button" onclick="selectPostCategoryPreset('Environment &amp; Sustainability')" class="rte-toolbar-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 transition">🌿 Environment</button>
-              </div>
-            </div>
-
-            <div>
-              <label for="post-target-audience" class="block font-bold text-slate-700 text-sm mb-1">Target Audience</label>
-              <input type="text" id="post-target-audience" placeholder="e.g., Families, Seniors, Youth Volunteers" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium text-sm bg-slate-50 focus:bg-white focus:border-indigo-600 transition">
+              <label for="post-target-audience" class="block font-bold text-slate-700 text-sm mb-1.5">Target Audience</label>
+              <input type="text" id="post-target-audience" placeholder="e.g., Families, Seniors, Youth Volunteers" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-sm bg-slate-50 focus:bg-white focus:border-indigo-600 transition">
             </div>
 
             <div>
-              <label for="post-target-geography" class="block font-bold text-slate-700 text-sm mb-1">Target Geographical Areas</label>
-              <input type="text" id="post-target-geography" placeholder="e.g., Bay Area, Downtown, Remote" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium text-sm bg-slate-50 focus:bg-white focus:border-indigo-600 transition">
+              <label for="post-target-geography" class="block font-bold text-slate-700 text-sm mb-1.5">Target Geographical Areas</label>
+              <input type="text" id="post-target-geography" placeholder="e.g., Bay Area, Downtown, Remote" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-sm bg-slate-50 focus:bg-white focus:border-indigo-600 transition">
             </div>
+          </div>
 
-            <div id="post-contact-box" class="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/80 transition space-y-1.5">
-              <div class="flex items-center justify-between flex-wrap gap-1.5">
-                <label for="post-contact-info" class="block font-bold text-slate-800 text-sm">Key Contact Information</label>
-                <span id="post-contact-event-resource-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200">⭐ Recommended</span>
-              </div>
-              <p id="post-contact-helper" class="text-xs text-slate-500 font-medium leading-snug">Organizer name, email, or phone so members know who to contact.</p>
-              <input type="text" id="post-contact-info" placeholder="e.g., Jordan Lee — jordan@gooddeeds.space" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-medium text-sm bg-white focus:border-indigo-600 transition">
+          <div id="post-contact-box" class="p-4 sm:p-5 rounded-2xl border border-slate-200 bg-slate-50/70 transition space-y-2">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <label for="post-contact-info" class="block font-bold text-slate-800 text-sm">Key Contact Information</label>
+              <span id="post-contact-event-resource-badge" class="hidden px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200">⭐ Recommended</span>
             </div>
+            <p id="post-contact-helper" class="text-xs text-slate-500 font-medium leading-snug">Organizer name, email, or phone so community members know who to contact.</p>
+            <input type="text" id="post-contact-info" placeholder="e.g., Jordan Lee — jordan@gooddeeds.space or (555) 123-4567" class="w-full px-4 py-3 rounded-xl border border-slate-300 font-medium text-sm bg-white focus:border-indigo-600 transition">
           </div>
         </div>
 
-        <!-- Bottom Action Bar Spanning Full Width -->
-        <div class="lg:col-span-12 bg-white px-6 py-4 sm:px-8 sm:py-5 rounded-3xl border border-slate-200/90 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
+        <!-- Card 3: Share to Spaces -->
+        <div class="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm space-y-3">
+          <div>
+            <label class="block font-extrabold text-slate-900 text-lg tracking-tight">👥 Share to Spaces</label>
+            <p class="text-xs text-slate-500 font-medium mt-0.5">Select any Community Spaces where this post belongs so members there see it right away.</p>
+          </div>
+          <div id="post-groups-list" class="flex flex-wrap gap-2 max-h-56 overflow-y-auto p-3.5 bg-slate-50 rounded-2xl border border-slate-200"></div>
+        </div>
+
+        <!-- Card 4: Attachments (Links & Downloadable Files) -->
+        <div class="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm space-y-5">
+          <div>
+            <h2 class="text-lg font-extrabold text-slate-900 tracking-tight">📎 Attachments &amp; Reference Links <span class="text-slate-400 font-medium text-xs">(Optional)</span></h2>
+            <p class="text-xs text-slate-500 font-medium mt-0.5">Include helpful web links or upload flyers, PDFs, and guides.</p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+            <div class="space-y-2.5">
+              <label class="block font-bold text-slate-700 text-sm">Web Links</label>
+              <div id="post-links-list" class="space-y-2.5">
+                <div class="flex gap-2">
+                  <input type="url" id="post-input-url" oninput="updatePostResourceNudge()" placeholder="https://example.com/resource-link" class="post-link-input flex-1 px-4 py-3 rounded-xl border border-slate-300 font-medium text-sm bg-slate-50 focus:bg-white focus:border-indigo-600 transition">
+                </div>
+              </div>
+              <button type="button" onclick="addPostLinkField()" class="rte-toolbar-btn px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl transition inline-flex items-center space-x-1">
+                <span>+ Add More Links</span>
+              </button>
+            </div>
+
+            <div class="space-y-2.5">
+              <label class="block font-bold text-slate-700 text-sm">Files &amp; Flyers</label>
+              <div class="border-2 border-dashed border-slate-300 hover:border-indigo-500 rounded-2xl p-5 bg-slate-50 transition text-center cursor-pointer relative">
+                <input type="file" id="post-file-input" multiple onchange="handlePostFilesSelect(event)" class="absolute inset-0 opacity-0 cursor-pointer w-full h-full">
+                <div class="space-y-1 pointer-events-none">
+                  <span class="text-2xl block">📁</span>
+                  <span class="font-bold text-sm text-slate-700 block">Choose Files or Drag &amp; Drop</span>
+                  <span class="text-xs text-slate-400 block font-medium">*(Attach downloadable guides, flyers, or images)*</span>
+                </div>
+              </div>
+              <div id="post-files-preview" class="space-y-2 pt-1"></div>
+            </div>
+          </div>
+
+          <!-- Gentle Smart Nudge to Optionally Dual-Tag as Community Resource -->
+          <div id="post-resource-nudge" class="hidden px-4 py-3 rounded-2xl bg-teal-50/90 border border-teal-200 flex flex-wrap items-center justify-between gap-2.5 text-xs animate-fadeIn">
+            <span class="font-semibold text-teal-950">💡 Sharing a reusable guide, article, or flyer? You can also list this under <strong>📚 Community Resources</strong>.</span>
+            <button type="button" id="btn-enable-resource-tag-nudge" onclick="enablePostResourceTagFromNudge()" class="rte-toolbar-btn px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs shadow-2xs transition shrink-0">+ Also Tag as 📚 Community Resource</button>
+          </div>
+        </div>
+
+        <!-- Bottom Action Bar -->
+        <div class="bg-white px-6 py-4 sm:px-8 sm:py-5 rounded-3xl border border-slate-200/90 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
           <div class="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
             <button type="button" onclick="cancelCreatePost()" class="px-5 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm transition touch-target">
               Cancel
             </button>
             <span class="text-xs font-medium text-slate-500">You will review a live preview on the next step before publishing.</span>
           </div>
-          <button type="button" onclick="reviewPostStep(event)" class="w-full sm:w-auto min-w-[260px] px-8 py-3.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-extrabold text-base sm:text-lg rounded-xl shadow-lg shadow-indigo-600/25 transition touch-target">
-            Preview &amp; Verify Before Publishing →
+          <button type="button" id="btn-review-post-step" onclick="reviewPostStep(event)" class="w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-extrabold text-base rounded-xl shadow-lg shadow-indigo-600/25 transition whitespace-nowrap shrink-0 touch-target">
+            Preview &amp; Publish →
           </button>
         </div>
       </div>
 
       <!-- STEP 2: FOCUSED FULL-PAGE REVIEW & CONFIRMATION -->
-      <div id="post-step-2" class="hidden max-w-3xl mx-auto bg-white p-6 sm:p-10 rounded-3xl border border-slate-200/90 shadow-sm space-y-6 animate-fadeIn">
+      <div id="post-step-2" class="hidden bg-white p-6 sm:p-10 rounded-3xl border border-slate-200/90 shadow-sm space-y-6 animate-fadeIn">
         <div class="bg-amber-50 p-5 rounded-2xl border border-amber-200 space-y-2">
           <div class="font-black text-amber-950 text-base flex items-center space-x-1.5">
             <span>⚠️</span><span>Step 2 of 2: Please Review Carefully Before Publishing</span>

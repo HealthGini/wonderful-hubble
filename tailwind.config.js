@@ -3,6 +3,8 @@ module.exports = {
   content: [
     "./static/index.html",
     "./static/app.js",
+    "./static/embed.html",
+    "./static/demo_nami_embed.html",
   ],
   theme: {
     extend: {

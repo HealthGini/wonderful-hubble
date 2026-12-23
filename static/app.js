@@ -231,6 +231,13 @@ let currentUser = null;
 try { localStorage.removeItem("gd_token"); } catch (_) {}
 window._attachmentCache = window._attachmentCache || {};
 
+// First-party privacy-safe analytics state (declared before initApp to avoid TDZ)
+let analyticsSelectedDays = 7;
+let analyticsRecentFilter = "all";
+let analyticsLatestPayload = null;
+let lastRecordedPageViewRoute = "";
+let lastRecordedPageViewTs = 0;
+
 // Discussion thread & long post expansion state persistence
 const expandedThreads = new Set();
 const expandedLongPosts = new Set();
@@ -299,8 +306,6 @@ let feedChatHistory = [];
 let landingChatHistory = [];
 let chatFilterActive = { feed: false, landing: false };
 let isChatSubmitting = { feed: false, landing: false };
-let isChatAreaExpanded = { feed: false, landing: false };
-let isSpaceChatExpanded = false;
 let feedSearchDebounceTimer = null;
 let landingSearchDebounceTimer = null;
 
@@ -525,10 +530,13 @@ async function handleRoute() {
   const rawPathname = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
   if ((!window.location.hash || window.location.hash === "#" || window.location.hash === "#/") &&
       (rawPathname === "/signup" || rawPathname === "/join" || rawPathname === "/register" ||
-       rawPathname === "/give-kudos" || rawPathname === "/send-kudos" || rawPathname === "/volunteers")) {
+       rawPathname === "/give-kudos" || rawPathname === "/send-kudos" || rawPathname === "/volunteers" ||
+       rawPathname === "/analytics")) {
     const routeBase = rawPathname === "/volunteers"
       ? "/volunteers"
-      : ((rawPathname === "/give-kudos" || rawPathname === "/send-kudos") ? "/give-kudos" : "/signup");
+      : (rawPathname === "/analytics"
+          ? "/analytics"
+          : ((rawPathname === "/give-kudos" || rawPathname === "/send-kudos") ? "/give-kudos" : "/signup"));
     const searchQs = (window.location.search || "").replace(/^\?/, "");
     const normalizedHash = searchQs ? `#${routeBase}?${searchQs}` : `#${routeBase}`;
     try {
@@ -551,127 +559,140 @@ async function handleRoute() {
         window.location.hash = "#/feed";
         return;
       }
+      recordSitePageView("/feed");
       showView("view-feed");
       loadFeed();
       populateGroupFilterDropdown();
       return;
     }
+    recordSitePageView("/");
     showView("view-landing");
     loadLandingPreview();
     populateGroupFilterDropdown();
     loadPlatformStats();
-  } else if (path === "/feed") {
-    showView("view-feed");
-    loadFeed();
-    populateGroupFilterDropdown();
-  } else if (path.startsWith("/kudos/") || path.startsWith("/post/") || path.startsWith("/posts/")) {
-    showView("view-single-item");
-    const id = path.split("/")[2];
-    loadSingleItemView(id);
-  } else if (path === "/groups") {
-    showView("view-groups");
-    loadGroups();
-  } else if (path === "/volunteers") {
-    showView("view-volunteers");
-    loadVolunteersDirectory();
-  } else if (path.startsWith("/group/")) {
-    showView("view-group-detail");
-    activeGroupId = path.split("/")[2];
-    window.isCalendarCollapsed = true;
-    if (typeof updateCalendarCollapseUI === "function") updateCalendarCollapseUI();
-    loadGroupDetail(activeGroupId);
-  } else if (path === "/profile") {
-    if (!currentUser) {
-      showToast("Please log in to view your profile.");
-      navigateTo("/");
-      openModal("modal-login");
-      return;
-    }
-    showView("view-profile");
-    loadUserProfile(currentUser.id);
-  } else if (path.startsWith("/user/")) {
-    showView("view-profile");
-    const targetId = path.split("/")[2];
-    loadUserProfile(targetId);
-  } else if (path === "/outbox") {
-    showView("view-outbox");
-    const reqTab = hashParams.get("tab");
-    switchOutboxMode(reqTab === "templates" ? "templates" : currentOutboxMode);
-  } else if (path === "/reset-password") {
-    pendingPasswordResetToken = (hashParams.get("token") || "").trim();
-    if (currentUser) {
+  } else {
+    recordSitePageView(path || "/");
+    if (path === "/feed") {
       showView("view-feed");
       loadFeed();
-    } else {
-      showView("view-landing");
-      loadLandingPreview();
-    }
-    if (pendingPasswordResetToken) {
-      openModal("modal-reset-password");
-    } else {
-      showToast("❌ Missing password reset token. Please request a fresh link.");
-      openModal("modal-forgot-password");
-    }
-  } else if (path === "/verify-email") {
-    const vTok = (hashParams.get("token") || "").trim();
-    await processEmailVerificationRoute(vTok);
-  } else if (path === "/unsubscribe") {
-    const uTok = (hashParams.get("token") || "").trim();
-    const uCat = (hashParams.get("category") || "all").trim();
-    await processUnsubscribeRoute(uTok, uCat);
-  } else if (path === "/create-post") {
-    if (!currentUser) {
-      showToast("Please log in to share posts.");
-      navigateTo("/");
-      openModal("modal-login");
-      return;
-    }
-    const qGroupId = hashParams.get("group_id");
-    postComposerOriginGroupId = (qGroupId && !isNaN(parseInt(qGroupId))) ? parseInt(qGroupId) : null;
-    const qSubtype = (hashParams.get("subtype") || "").trim().toUpperCase();
-    showView("view-create-post");
-    populatePostModal(qSubtype || null, postComposerOriginGroupId);
-  } else if (path === "/give-kudos" || path === "/send-kudos") {
-    if (!currentUser) {
-      pendingAfterAuthRoute = rawRoute || "/give-kudos";
-      showToast("Please log in or sign up to give Kudos.");
-      showView("view-landing");
-      loadLandingPreview();
       populateGroupFilterDropdown();
-      loadPlatformStats();
-      openModal("modal-login");
-      return;
-    }
-    const qGroupId = hashParams.get("group_id") || hashParams.get("space");
-    kudosComposerOriginGroupId = (qGroupId && !isNaN(parseInt(qGroupId, 10))) ? parseInt(qGroupId, 10) : null;
-    showView("view-give-kudos");
-    await populateKudosModal(hashParams, kudosComposerOriginGroupId);
-  } else if (path === "/signup" || path === "/join" || path === "/register") {
-    const qGroupId = hashParams.get("group_id") || hashParams.get("space");
-    const parsedGroupId = (qGroupId && !isNaN(parseInt(qGroupId, 10))) ? parseInt(qGroupId, 10) : null;
-    signupInviteGroupId = parsedGroupId;
-    if (currentUser) {
-      if (parsedGroupId) {
-        navigateTo(`/group/${parsedGroupId}?invite=yes`);
-      } else {
-        navigateTo("/feed");
+    } else if (path.startsWith("/kudos/") || path.startsWith("/post/") || path.startsWith("/posts/")) {
+      showView("view-single-item");
+      const id = path.split("/")[2];
+      loadSingleItemView(id);
+    } else if (path === "/groups") {
+      showView("view-groups");
+      loadGroups();
+    } else if (path === "/volunteers") {
+      showView("view-volunteers");
+      loadVolunteersDirectory();
+    } else if (path.startsWith("/group/")) {
+      showView("view-group-detail");
+      activeGroupId = path.split("/")[2];
+      window.isCalendarCollapsed = true;
+      if (typeof updateCalendarCollapseUI === "function") updateCalendarCollapseUI();
+      loadGroupDetail(activeGroupId);
+    } else if (path === "/profile") {
+      if (!currentUser) {
+        showToast("Please log in to view your profile.");
+        navigateTo("/");
+        openModal("modal-login");
+        return;
       }
-      return;
+      showView("view-profile");
+      loadUserProfile(currentUser.id);
+    } else if (path.startsWith("/user/")) {
+      showView("view-profile");
+      const targetId = path.split("/")[2];
+      loadUserProfile(targetId);
+    } else if (path === "/outbox") {
+      showView("view-outbox");
+      const reqTab = hashParams.get("tab");
+      switchOutboxMode(reqTab === "templates" ? "templates" : currentOutboxMode);
+    } else if (path === "/reset-password") {
+      pendingPasswordResetToken = (hashParams.get("token") || "").trim();
+      if (currentUser) {
+        showView("view-feed");
+        loadFeed();
+      } else {
+        showView("view-landing");
+        loadLandingPreview();
+      }
+      if (pendingPasswordResetToken) {
+        openModal("modal-reset-password");
+      } else {
+        showToast("❌ Missing password reset token. Please request a fresh link.");
+        openModal("modal-forgot-password");
+      }
+    } else if (path === "/verify-email") {
+      const vTok = (hashParams.get("token") || "").trim();
+      await processEmailVerificationRoute(vTok);
+    } else if (path === "/unsubscribe") {
+      const uTok = (hashParams.get("token") || "").trim();
+      const uCat = (hashParams.get("category") || "all").trim();
+      await processUnsubscribeRoute(uTok, uCat);
+    } else if (path === "/create-post") {
+      if (!currentUser) {
+        showToast("Please log in to share posts.");
+        navigateTo("/");
+        openModal("modal-login");
+        return;
+      }
+      const qGroupId = hashParams.get("group_id");
+      postComposerOriginGroupId = (qGroupId && !isNaN(parseInt(qGroupId))) ? parseInt(qGroupId) : null;
+      const qSubtype = (hashParams.get("subtype") || "").trim().toUpperCase();
+      showView("view-create-post");
+      populatePostModal(qSubtype || null, postComposerOriginGroupId);
+    } else if (path === "/give-kudos" || path === "/send-kudos") {
+      if (!currentUser) {
+        pendingAfterAuthRoute = rawRoute || "/give-kudos";
+        showToast("Please log in or sign up to give Kudos.");
+        showView("view-landing");
+        loadLandingPreview();
+        populateGroupFilterDropdown();
+        loadPlatformStats();
+        openModal("modal-login");
+        return;
+      }
+      const qGroupId = hashParams.get("group_id") || hashParams.get("space");
+      kudosComposerOriginGroupId = (qGroupId && !isNaN(parseInt(qGroupId, 10))) ? parseInt(qGroupId, 10) : null;
+      showView("view-give-kudos");
+      await populateKudosModal(hashParams, kudosComposerOriginGroupId);
+    } else if (path === "/signup" || path === "/join" || path === "/register") {
+      const qGroupId = hashParams.get("group_id") || hashParams.get("space");
+      const parsedGroupId = (qGroupId && !isNaN(parseInt(qGroupId, 10))) ? parseInt(qGroupId, 10) : null;
+      signupInviteGroupId = parsedGroupId;
+      if (currentUser) {
+        if (parsedGroupId) {
+          navigateTo(`/group/${parsedGroupId}?invite=yes`);
+        } else {
+          navigateTo("/feed");
+        }
+        return;
+      }
+      showView("view-signup");
+      populateSignupPage(hashParams);
+    } else if (path === "/moderation") {
+      showView("view-moderation");
+      loadModerationQueue();
+    } else if (path === "/analytics") {
+      if (!currentUser || currentUser.is_site_admin !== 1) {
+        showToast("🔒 Site Admin access required for Community Analytics.");
+        navigateTo(currentUser ? "/feed" : "/");
+        return;
+      }
+      showView("view-analytics");
+      loadAnalyticsDashboard();
+    } else if (path === "/code" || path === "/source" || path === "/browse") {
+      showView("view-code");
+      browseSourceFile("server.py");
+    } else if (path === "/spotlight" || path === "/gamification" || path === "/halloffame") {
+      // Hall of fame / spotlight view is hidden for now; redirect to feed
+      window.location.hash = "#/feed";
+    } else {
+      showView("view-feed");
+      loadFeed();
     }
-    showView("view-signup");
-    populateSignupPage(hashParams);
-  } else if (path === "/moderation") {
-    showView("view-moderation");
-    loadModerationQueue();
-  } else if (path === "/code" || path === "/source" || path === "/browse") {
-    showView("view-code");
-    browseSourceFile("server.py");
-  } else if (path === "/spotlight" || path === "/gamification" || path === "/halloffame") {
-    // Hall of fame / spotlight view is hidden for now; redirect to feed
-    window.location.hash = "#/feed";
-  } else {
-    showView("view-feed");
-    loadFeed();
   }
 }
 
@@ -685,7 +706,7 @@ function navigateTo(route) {
 }
 
 function hideAllViews() {
-  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-outbox", "view-moderation", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos"];
+  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-outbox", "view-moderation", "view-analytics", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos"];
   views.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add("hidden");
@@ -1092,15 +1113,17 @@ function updateAuthUI(user) {
   if (!guestBox || !userBox) return;
 
   const modLink = document.getElementById("nav-moderation-link");
+  const analyticsLink = document.getElementById("nav-analytics-link");
+  const mobileAnalyticsLink = document.getElementById("mobile-nav-analytics-link");
   if (user) {
     guestBox.classList.add("hidden");
     userBox.classList.remove("hidden");
     if (mobileActions) mobileActions.classList.remove("hidden");
     if (mobileMenuActions) mobileMenuActions.classList.remove("hidden");
-    if (modLink) {
-      if (user.is_site_admin === 1) modLink.classList.remove("hidden");
-      else modLink.classList.add("hidden");
-    }
+    const isAdmin = user.is_site_admin === 1;
+    if (modLink) modLink.classList.toggle("hidden", !isAdmin);
+    if (analyticsLink) analyticsLink.classList.toggle("hidden", !isAdmin);
+    if (mobileAnalyticsLink) mobileAnalyticsLink.classList.toggle("hidden", !isAdmin);
     document.getElementById("nav-user-name").textContent = user.username;
     document.getElementById("nav-user-avatar").src = user.avatar_url;
     currentGroupFilter = "my_spaces";
@@ -1112,15 +1135,12 @@ function updateAuthUI(user) {
     if (mobileActions) mobileActions.classList.add("hidden");
     if (mobileMenuActions) mobileMenuActions.classList.add("hidden");
     if (modLink) modLink.classList.add("hidden");
+    if (analyticsLink) analyticsLink.classList.add("hidden");
+    if (mobileAnalyticsLink) mobileAnalyticsLink.classList.add("hidden");
     currentGroupFilter = "";
     stopNotificationsPolling();
   }
   populateGroupFilterDropdown();
-  const chatScopeSel = document.getElementById("feed-chat-scope-select");
-  if (chatScopeSel) {
-    if (user && feedSearchMode === "chat") chatScopeSel.classList.remove("hidden");
-    else chatScopeSel.classList.add("hidden");
-  }
   syncOutboxAdminControls();
 }
 
@@ -2629,11 +2649,11 @@ function syncDynamicCategoryOptions(items = []) {
     document.getElementById("feed-category-select"),
     document.getElementById("landing-category-select")
   ].filter(Boolean);
-  const datalist = document.getElementById("post-category-options");
+  const postCategorySelect = document.getElementById("post-category");
 
   items.forEach(item => {
     const cat = (item && item.category) ? String(item.category).trim() : "";
-    if (!cat) return;
+    if (!cat || cat === "__custom__") return;
     selects.forEach(sel => {
       const exists = Array.from(sel.options).some(opt => opt.value.toLowerCase() === cat.toLowerCase());
       if (!exists) {
@@ -2643,12 +2663,14 @@ function syncDynamicCategoryOptions(items = []) {
         sel.appendChild(opt);
       }
     });
-    if (datalist) {
-      const existsInList = Array.from(datalist.options).some(opt => opt.value.toLowerCase() === cat.toLowerCase());
-      if (!existsInList) {
+    if (postCategorySelect && postCategorySelect.tagName === "SELECT") {
+      const existsInPostSelect = Array.from(postCategorySelect.options).some(opt => opt.value.toLowerCase() === cat.toLowerCase());
+      if (!existsInPostSelect) {
         const opt = document.createElement("option");
         opt.value = cat;
-        datalist.appendChild(opt);
+        opt.textContent = `🏷️ ${cat}`;
+        const customOpt = postCategorySelect.querySelector('option[value="__custom__"]');
+        postCategorySelect.insertBefore(opt, customOpt || null);
       }
     }
   });
@@ -2791,6 +2813,9 @@ function triggerFeedSearchNow() {
     currentFilterUserId = null;
     currentMyPostsMode = "";
     currentMyKudosMode = "";
+  }
+  if (val) {
+    recordSiteActivity("search_filter", "/feed", { query_len: val.length });
   }
   loadFeed();
 }
@@ -3278,6 +3303,9 @@ function togglePostSubtype(triggerOrValue) {
 
   const container = document.getElementById("post-event-date-container");
   const dateInput = document.getElementById("post-event-date");
+  const discoveryCard = document.getElementById("post-discovery-card");
+  const discoveryBadge = document.getElementById("post-discovery-recommended-badge");
+  const discoverySubtitle = document.getElementById("post-discovery-subtitle");
   const contactBox = document.getElementById("post-contact-box");
   const contactBadge = document.getElementById("post-contact-event-resource-badge");
   const isEvent = selectedSubtypes.includes("EVENT");
@@ -3294,6 +3322,35 @@ function togglePostSubtype(triggerOrValue) {
     } else {
       container.classList.add("hidden");
     }
+  }
+
+  if (discoveryCard) {
+    if (isEvent || isResource) {
+      discoveryCard.classList.remove("border-slate-200/90", "bg-white");
+      discoveryCard.classList.add("border-indigo-300", "bg-indigo-50/30", "ring-2", "ring-indigo-100");
+    } else {
+      discoveryCard.classList.remove("border-indigo-300", "bg-indigo-50/30", "ring-2", "ring-indigo-100");
+      discoveryCard.classList.add("border-slate-200/90", "bg-white");
+    }
+  }
+  if (discoveryBadge) {
+    if (isEvent && isResource) {
+      discoveryBadge.textContent = "⭐ Recommended for Events & Resources";
+      discoveryBadge.classList.remove("hidden");
+    } else if (isEvent) {
+      discoveryBadge.textContent = "⭐ Recommended for Community Events";
+      discoveryBadge.classList.remove("hidden");
+    } else if (isResource) {
+      discoveryBadge.textContent = "⭐ Recommended for Community Resources";
+      discoveryBadge.classList.remove("hidden");
+    } else {
+      discoveryBadge.classList.add("hidden");
+    }
+  }
+  if (discoverySubtitle) {
+    discoverySubtitle.textContent = (isEvent || isResource)
+      ? "People searching for events or resources rely on category, area, and contact details to participate and reach you."
+      : "Adding a category, audience, area, and contact helps community members discover this in search and know how to connect.";
   }
 
   if (contactBox) {
@@ -3316,11 +3373,60 @@ function togglePostSubtype(triggerOrValue) {
 }
 window.togglePostSubtype = togglePostSubtype;
 
+function getSelectedPostCategory() {
+  const catSelect = document.getElementById("post-category");
+  if (!catSelect) return "";
+  const val = catSelect.value ? catSelect.value.trim() : "";
+  if (val === "__custom__") {
+    const customInput = document.getElementById("post-category-custom");
+    return customInput ? customInput.value.trim() : "";
+  }
+  return val;
+}
+window.getSelectedPostCategory = getSelectedPostCategory;
+
+function handlePostCategoryChange() {
+  const catSelect = document.getElementById("post-category");
+  const customWrap = document.getElementById("post-category-custom-wrap");
+  const customInput = document.getElementById("post-category-custom");
+  const selectedVal = catSelect ? catSelect.value : "";
+
+  if (customWrap) {
+    if (selectedVal === "__custom__") {
+      customWrap.classList.remove("hidden");
+      if (customInput) customInput.focus();
+    } else {
+      customWrap.classList.add("hidden");
+      if (customInput) customInput.value = "";
+    }
+  }
+
+  const presetButtons = document.querySelectorAll("#post-category-field-container [data-category-preset]");
+  presetButtons.forEach(btn => {
+    const isActive = selectedVal && btn.getAttribute("data-category-preset") === selectedVal;
+    if (isActive) {
+      btn.classList.remove("bg-slate-100", "hover:bg-indigo-50", "text-slate-700", "border-slate-200");
+      btn.classList.add("bg-indigo-100", "text-indigo-800", "border-indigo-300", "ring-1", "ring-indigo-200");
+    } else {
+      btn.classList.remove("bg-indigo-100", "text-indigo-800", "border-indigo-300", "ring-1", "ring-indigo-200");
+      btn.classList.add("bg-slate-100", "hover:bg-indigo-50", "text-slate-700", "border-slate-200");
+    }
+  });
+}
+window.handlePostCategoryChange = handlePostCategoryChange;
+
 function selectPostCategoryPreset(cat) {
-  const catInput = document.getElementById("post-category");
-  if (catInput) {
-    catInput.value = cat || "";
-    catInput.focus();
+  const catSelect = document.getElementById("post-category");
+  if (catSelect) {
+    const desired = cat || "";
+    if (desired && catSelect.tagName === "SELECT") {
+      const hasOption = Array.from(catSelect.options).some(opt => opt.value === desired);
+      if (!hasOption) {
+        syncDynamicCategoryOptions([{ category: desired }]);
+      }
+    }
+    catSelect.value = desired;
+    handlePostCategoryChange();
   }
 }
 window.selectPostCategoryPreset = selectPostCategoryPreset;
@@ -3764,6 +3870,7 @@ async function populatePostModal(initialSubtype, explicitGroupId = null) {
   window._pendingPostSubtype = null;
   await populateGroupCheckboxes("post-groups-list", "post-group");
   togglePostSubtype(desiredSubtype);
+  handlePostCategoryChange();
   updatePostResourceNudge();
   const currentSpaceId = explicitGroupId || getCurrentSpaceContextId();
 
@@ -3850,7 +3957,7 @@ async function reviewPostStep(e) {
   const themeEl = document.getElementById("post-input-theme");
   const theme = (themeEl && themeEl.value) ? themeEl.value : "General";
   let content = document.getElementById("post-input-content").value.trim();
-  const category = document.getElementById("post-category") ? document.getElementById("post-category").value.trim() : "";
+  const category = getSelectedPostCategory();
   const target_audience = document.getElementById("post-target-audience") ? document.getElementById("post-target-audience").value.trim() : "";
   const target_geography = document.getElementById("post-target-geography") ? document.getElementById("post-target-geography").value.trim() : "";
   const contact_info = document.getElementById("post-contact-info") ? document.getElementById("post-contact-info").value.trim() : "";
@@ -4046,6 +4153,8 @@ async function confirmPublishPost() {
     const filesPreview = document.getElementById("post-files-preview");
     if (filesPreview) filesPreview.innerHTML = "";
     if (document.getElementById("post-category")) document.getElementById("post-category").value = "";
+    if (document.getElementById("post-category-custom")) document.getElementById("post-category-custom").value = "";
+    handlePostCategoryChange();
     if (document.getElementById("post-event-date")) document.getElementById("post-event-date").value = "";
     if (document.getElementById("post-event-time")) document.getElementById("post-event-time").value = "";
     if (document.getElementById("post-target-audience")) document.getElementById("post-target-audience").value = "";
@@ -4336,6 +4445,61 @@ function filterGroupsTheme(theme) {
 
 /* ================= GROUP DETAIL PAGE ================= */
 
+function isMentalHealthSafetySpace(groupObj) {
+  if (!groupObj) return false;
+  const hay = [
+    groupObj.name || "",
+    groupObj.description || "",
+    Array.isArray(groupObj.themes) ? groupObj.themes.join(" ") : String(groupObj.themes || "")
+  ].join(" ");
+  return /\bnami\b|mental\s*health|peer\s*listening|crisis\s*support|suicide/i.test(hay);
+}
+window.isMentalHealthSafetySpace = isMentalHealthSafetySpace;
+
+function renderGroupCrisisSafetyBanner(groupObj) {
+  const banner = document.getElementById("group-crisis-safety-banner");
+  if (!banner) return;
+  if (!isMentalHealthSafetySpace(groupObj)) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
+  const isNamiEastside = /eastside|redmond|bellevue|kirkland|king\s*county/i.test(
+    `${groupObj.name || ""} ${groupObj.description || ""}`
+  );
+  banner.classList.remove("hidden");
+  banner.innerHTML = `
+    <div role="region" aria-label="24/7 Crisis Support Lifeline" class="rounded-2xl border border-teal-200/90 bg-gradient-to-r from-teal-50/90 via-white to-sky-50/80 px-5 py-4 sm:px-6 sm:py-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div class="space-y-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="px-2.5 py-0.5 rounded-full bg-teal-700 text-white text-[11px] font-extrabold uppercase tracking-wider">24/7 Free &amp; Confidential Crisis Support</span>
+          <span class="text-xs font-bold text-teal-900">English &amp; Español (Oprima 2 para Español)</span>
+        </div>
+        <p class="text-xs sm:text-sm font-semibold text-stone-700 leading-relaxed">
+          Need immediate emotional or crisis support? Call or text
+          <a href="tel:988" class="font-black text-teal-800 underline decoration-teal-400 hover:text-teal-950">988</a>
+          (988 Suicide &amp; Crisis Lifeline)${isNamiEastside ? `, call King County Crisis Connections at <a href="tel:8664274747" class="font-black text-teal-800 underline decoration-teal-400 hover:text-teal-950">866-427-4747</a>,` : ","}
+          or text <strong class="text-stone-900">HOME</strong> to <a href="sms:741741" class="font-black text-teal-800 underline decoration-teal-400 hover:text-teal-950">741741</a>.
+        </p>
+        <p class="text-[11px] font-medium text-stone-500">
+          Informational community space only (non-clinical, zero ad tracking). In a life-threatening emergency, please call <strong>911</strong>.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <a href="tel:988" class="analytics-range-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs shadow-xs transition">
+          <span>📞</span><span>Call / Text 988</span>
+        </a>
+        ${isNamiEastside ? `
+          <a href="tel:4258856264" class="analytics-range-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-teal-50 text-teal-900 border border-teal-200 font-extrabold text-xs transition">
+            <span>☎️</span><span>NAMI Eastside: (425) 885-6264</span>
+          </a>
+        ` : ""}
+      </div>
+    </div>
+  `;
+}
+window.renderGroupCrisisSafetyBanner = renderGroupCrisisSafetyBanner;
+
 async function loadGroupDetail(gid) {
   const headerContainer = document.getElementById("group-detail-header");
   if (!headerContainer) return;
@@ -4405,6 +4569,7 @@ async function loadGroupDetail(gid) {
         `}
       </div>
     `;
+    renderGroupCrisisSafetyBanner(activeGroupData);
 
     // Admin resource curation form is kept hidden from space tab view
     const curateBox = document.getElementById("admin-curate-box");
@@ -4466,47 +4631,13 @@ function switchGroupTab(tabName) {
     }
   }
 
-  if (tabName === "chat") {
-    syncSpaceChatExpandUI();
-    renderGroupChatList();
-  } else {
-    const headerCard = document.getElementById("group-detail-header");
-    if (headerCard) headerCard.classList.remove("hidden");
-  }
+  if (tabName === "chat") renderGroupChatList();
   if (tabName === "kudos") renderGroupKudos();
   if (tabName === "posts") renderGroupPosts();
   if (tabName === "events") renderGroupEvents();
   if (tabName === "roster") renderGroupRoster();
   if (tabName === "resources") renderGroupResources();
 }
-
-function syncSpaceChatExpandUI() {
-  const headerCard = document.getElementById("group-detail-header");
-  const expandBtn = document.getElementById("btn-group-chat-expand");
-  const chatBox = document.getElementById("gcontent-chat");
-  const isChatVisible = chatBox && !chatBox.classList.contains("hidden");
-  if (headerCard) {
-    if (isSpaceChatExpanded && isChatVisible) {
-      headerCard.classList.add("hidden");
-    } else {
-      headerCard.classList.remove("hidden");
-    }
-  }
-  if (expandBtn) {
-    expandBtn.textContent = isSpaceChatExpanded ? "⤡ Show Space Header" : "⤢ Expand Chat Area";
-    expandBtn.setAttribute("aria-expanded", isSpaceChatExpanded ? "true" : "false");
-  }
-}
-
-function toggleSpaceChatExpand(forceState = null) {
-  if (typeof forceState === "boolean") {
-    isSpaceChatExpanded = forceState;
-  } else {
-    isSpaceChatExpanded = !isSpaceChatExpanded;
-  }
-  syncSpaceChatExpandUI();
-}
-window.toggleSpaceChatExpand = toggleSpaceChatExpand;
 
 async function renderGroupKudos() {
   const container = document.getElementById("group-kudos-list");
@@ -7045,6 +7176,7 @@ function openAttachment(url, filename) {
   if (forceDownload) { triggerSafeBlobDownload(targetUrl, filename); return; }
   const win = window.open(targetUrl, "_blank", "noopener,noreferrer");
   if (win) { try { win.opener = null; win.focus(); } catch (_) {} } else { window.location.href = targetUrl; }
+  recordSiteActivity("attachment_opened", window.location.hash || "/feed");
 }
 window.openAttachment = openAttachment;
 
@@ -8447,54 +8579,6 @@ function getDefaultChatWelcomeHtml() {
   `;
 }
 
-function syncChatAreaExpandUI(context) {
-  const ctx = context === "landing" ? "landing" : "feed";
-  const isChatMode = (ctx === "landing" ? landingSearchMode : feedSearchMode) === "chat";
-  const expanded = Boolean(isChatAreaExpanded[ctx]) && isChatMode;
-  const expandBtn = document.getElementById(`btn-${ctx}-chat-expand`);
-  const messagesEl = document.getElementById(`${ctx}-chat-messages`);
-  const topBanner = document.getElementById(ctx === "landing" ? "landing-hero-card" : "community-creation-bar");
-
-  if (expandBtn) {
-    if (isChatMode) {
-      expandBtn.classList.remove("hidden");
-      expandBtn.textContent = isChatAreaExpanded[ctx] ? "⤡ Compact Chat" : "⤢ Expand Chat";
-      expandBtn.setAttribute("aria-expanded", isChatAreaExpanded[ctx] ? "true" : "false");
-    } else {
-      expandBtn.classList.add("hidden");
-    }
-  }
-
-  if (messagesEl) {
-    if (expanded) {
-      messagesEl.classList.remove("max-h-[36rem]", "max-h-80");
-      messagesEl.classList.add("max-h-none");
-    } else {
-      messagesEl.classList.remove("max-h-none", "max-h-80");
-      messagesEl.classList.add("max-h-[36rem]");
-    }
-  }
-
-  if (topBanner) {
-    if (expanded) {
-      topBanner.classList.add("hidden");
-    } else {
-      topBanner.classList.remove("hidden");
-    }
-  }
-}
-
-function toggleChatAreaExpand(context, forceState = null) {
-  const ctx = context === "landing" ? "landing" : "feed";
-  if (typeof forceState === "boolean") {
-    isChatAreaExpanded[ctx] = forceState;
-  } else {
-    isChatAreaExpanded[ctx] = !isChatAreaExpanded[ctx];
-  }
-  syncChatAreaExpandUI(ctx);
-}
-window.toggleChatAreaExpand = toggleChatAreaExpand;
-
 function switchSearchMode(context, mode) {
   const ctx = context === "landing" ? "landing" : "feed";
   const nextMode = mode === "chat" ? "chat" : "filters";
@@ -8511,7 +8595,6 @@ function switchSearchMode(context, mode) {
   const btnChat = document.getElementById(`btn-${ctx}-mode-chat`);
   const helperLabel = document.getElementById(`${ctx}-mode-helper-label`);
   const resetBtn = document.getElementById(`btn-${ctx}-chat-reset`);
-  const scopeSel = ctx === "feed" ? document.getElementById("feed-chat-scope-select") : null;
 
   const activeTabClass = "chat-mode-btn px-3 py-1 rounded-lg font-extrabold text-xs bg-white text-indigo-950 shadow-xs transition inline-flex items-center gap-1.5";
   const activeChatTabClass = "chat-mode-btn px-3 py-1 rounded-lg font-extrabold text-xs bg-indigo-600 text-white shadow-xs transition inline-flex items-center gap-1.5";
@@ -8528,16 +8611,14 @@ function switchSearchMode(context, mode) {
       btnChat.className = activeChatTabClass;
       btnChat.setAttribute("aria-selected", "true");
     }
-    if (helperLabel) helperLabel.classList.add("hidden");
+    if (helperLabel) {
+      helperLabel.classList.add("hidden");
+      helperLabel.classList.remove("sm:inline");
+    }
     if (resetBtn) {
       resetBtn.classList.remove("hidden");
       resetBtn.textContent = "Reset Chat";
     }
-    if (scopeSel) {
-      if (currentUser) scopeSel.classList.remove("hidden");
-      else scopeSel.classList.add("hidden");
-    }
-    syncChatAreaExpandUI(ctx);
     const chatInput = document.getElementById(`${ctx}-chat-input`);
     if (chatInput) {
       setTimeout(() => {
@@ -8555,13 +8636,13 @@ function switchSearchMode(context, mode) {
       btnChat.className = inactiveTabClass;
       btnChat.setAttribute("aria-selected", "false");
     }
-    if (helperLabel) helperLabel.classList.remove("hidden");
+    if (helperLabel) {
+      helperLabel.classList.add("hidden", "sm:inline");
+    }
     if (resetBtn) {
       resetBtn.classList.remove("hidden");
       resetBtn.textContent = "Reset Search";
     }
-    if (scopeSel) scopeSel.classList.add("hidden");
-    syncChatAreaExpandUI(ctx);
 
     if (chatFilterActive[ctx]) {
       clearChatFeedFilter(ctx);
@@ -8819,8 +8900,7 @@ async function submitChatSearch(event, context, presetMessage = null) {
   messagesEl.scrollTop = messagesEl.scrollHeight;
 
   const historyArr = ctx === "landing" ? landingChatHistory : feedChatHistory;
-  const scopeSel = ctx === "feed" ? document.getElementById("feed-chat-scope-select") : null;
-  const scopeVal = (ctx === "feed" && currentUser && scopeSel && scopeSel.value === "my_spaces") ? "my_spaces" : "all";
+  const scopeVal = "all";
 
   try {
     const res = await apiFetch("/chat_search", {
@@ -9394,6 +9474,349 @@ async function handleVolunteerConnectSubmit(event) {
   }
 }
 window.handleVolunteerConnectSubmit = handleVolunteerConnectSubmit;
+
+/* ================= FIRST-PARTY PRIVACY-FIRST ANALYTICS & ADMIN DASHBOARD ================= */
+
+function normalizeClientMetricRoute(rawRoute) {
+  let s = String(rawRoute || "/").trim();
+  if (s.startsWith("#")) s = s.slice(1);
+  const qIdx = s.indexOf("?");
+  if (qIdx !== -1) s = s.slice(0, qIdx);
+  if (!s.startsWith("/")) s = "/" + s;
+  if (s.length > 1) s = s.replace(/\/+$/, "");
+  return s || "/";
+}
+
+function recordSiteActivity(eventType, route, metadata = {}) {
+  try {
+    const cleanRoute = normalizeClientMetricRoute(route || window.location.hash || "/");
+    fetch("/api/metrics/event", {
+      method: "POST",
+      keepalive: true,
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "GoodDeedsSPA"
+      },
+      body: JSON.stringify({
+        event_type: eventType,
+        route: cleanRoute,
+        referrer: (typeof document !== "undefined" && document.referrer) ? document.referrer : "",
+        metadata: metadata || {}
+      })
+    }).catch(() => {});
+  } catch (_) {}
+}
+window.recordSiteActivity = recordSiteActivity;
+
+function recordSitePageView(route) {
+  const cleanRoute = normalizeClientMetricRoute(route);
+  const now = Date.now();
+  // Deduplicate rapid double-triggers on the same route within 1.5s
+  if (cleanRoute === lastRecordedPageViewRoute && (now - lastRecordedPageViewTs) < 1500) {
+    return;
+  }
+  lastRecordedPageViewRoute = cleanRoute;
+  lastRecordedPageViewTs = now;
+  recordSiteActivity("page_view", cleanRoute);
+}
+window.recordSitePageView = recordSitePageView;
+
+function formatAnalyticsDelta(currentVal, prevVal) {
+  const cur = Number(currentVal || 0);
+  const prev = Number(prevVal || 0);
+  if (prev === 0 && cur === 0) {
+    return `<span class="text-[11px] font-bold text-stone-400">0% vs prior period</span>`;
+  }
+  if (prev === 0 && cur > 0) {
+    return `<span class="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">New activity</span>`;
+  }
+  const pct = Math.round(((cur - prev) * 100) / prev);
+  if (pct > 0) {
+    return `<span class="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">▲ +${pct}%</span>`;
+  }
+  if (pct < 0) {
+    return `<span class="text-[11px] font-extrabold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">▼ ${pct}%</span>`;
+  }
+  return `<span class="text-[11px] font-bold text-stone-500 bg-stone-100 px-2 py-0.5 rounded-full">0% flat</span>`;
+}
+
+function setAnalyticsDays(days) {
+  const d = Number(days);
+  if (![1, 7, 30, 90].includes(d)) return;
+  analyticsSelectedDays = d;
+  document.querySelectorAll("#analytics-range-group .analytics-range-btn").forEach(btn => {
+    const isActive = Number(btn.dataset.days) === d;
+    btn.className = isActive
+      ? "analytics-range-btn px-3 py-1.5 rounded-lg text-xs font-extrabold bg-teal-700 text-white shadow-xs transition"
+      : "analytics-range-btn px-3 py-1.5 rounded-lg text-xs font-extrabold text-stone-600 hover:bg-stone-100 transition";
+  });
+  loadAnalyticsDashboard();
+}
+window.setAnalyticsDays = setAnalyticsDays;
+
+function setAnalyticsRecentFilter(mode) {
+  analyticsRecentFilter = mode || "all";
+  document.querySelectorAll("#analytics-recent-filter-group .analytics-range-btn").forEach(btn => {
+    const isActive = btn.dataset.filter === analyticsRecentFilter;
+    btn.className = isActive
+      ? "analytics-range-btn px-3 py-1 rounded-lg text-xs font-extrabold bg-white text-stone-900 shadow-xs transition"
+      : "analytics-range-btn px-3 py-1 rounded-lg text-xs font-extrabold text-stone-600 hover:text-stone-900 transition";
+  });
+  if (analyticsLatestPayload) {
+    renderAnalyticsRecentTable(analyticsLatestPayload.recent_activity || []);
+  }
+}
+window.setAnalyticsRecentFilter = setAnalyticsRecentFilter;
+
+function exportAnalyticsCsv() {
+  const url = `/api/admin/metrics/export?days=${encodeURIComponent(analyticsSelectedDays)}`;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+window.exportAnalyticsCsv = exportAnalyticsCsv;
+
+function renderAnalyticsTrendChart(series, days) {
+  const el = document.getElementById("analytics-trend-chart");
+  if (!el) return;
+  if (!series || series.length === 0) {
+    el.innerHTML = `<p class="text-sm font-medium text-stone-500 py-6 text-center">No traffic data recorded yet for this window.</p>`;
+    return;
+  }
+  const maxVal = Math.max(1, ...series.map(pt => Math.max(Number(pt.page_views || 0), Number(pt.actions || 0))));
+  const chartH = 160;
+  const labelEvery = series.length > 35 ? 10 : (series.length > 16 ? 4 : (series.length > 10 ? 2 : 1));
+  const barsHtml = series.map((pt, idx) => {
+    const pv = Number(pt.page_views || 0);
+    const act = Number(pt.actions || 0);
+    const pvH = Math.max(pv > 0 ? 4 : 0, Math.round((pv / maxVal) * chartH));
+    const actH = Math.max(act > 0 ? 4 : 0, Math.round((act / maxVal) * chartH));
+    const showLbl = (idx % labelEvery === 0) || (idx === series.length - 1);
+    const tip = `${pt.label} (${pt.bucket}): ${pv} page views, ${act} member actions, ${Number(pt.unique_visitors || 0)} unique visitors`;
+    return `
+      <div class="flex-1 min-w-[14px] flex flex-col items-center group" title="${escapeHtml(tip)}">
+        <div class="w-full flex items-end justify-center gap-0.5" style="height:${chartH}px;">
+          <div class="flex-1 max-w-[14px] bg-teal-600/90 group-hover:bg-teal-700 rounded-t-sm transition-all" style="height:${pvH}px;"></div>
+          <div class="flex-1 max-w-[14px] bg-amber-500/90 group-hover:bg-amber-600 rounded-t-sm transition-all" style="height:${actH}px;"></div>
+        </div>
+        <div class="text-[10px] font-semibold text-stone-400 mt-1.5 whitespace-nowrap h-4">
+          ${showLbl ? escapeHtml(pt.label) : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  const subEl = document.getElementById("analytics-trend-subtitle");
+  if (subEl) {
+    subEl.textContent = days === 1
+      ? "Hourly page views & member actions over the last 24 hours (UTC)"
+      : `Daily page views & member actions over the last ${days} days (UTC)`;
+  }
+  el.innerHTML = `
+    <div class="min-w-[460px] pt-2 pb-1">
+      <div class="flex items-end gap-1 border-b border-stone-200 px-1">${barsHtml}</div>
+    </div>
+  `;
+}
+
+function renderAnalyticsRecentTable(items) {
+  const el = document.getElementById("analytics-recent-activity");
+  if (!el) return;
+  const filtered = (items || []).filter(ev => {
+    if (analyticsRecentFilter === "views") return ev.event_type === "page_view";
+    if (analyticsRecentFilter === "actions") return ev.event_type !== "page_view";
+    return true;
+  });
+  if (filtered.length === 0) {
+    el.innerHTML = `<p class="text-sm font-medium text-stone-500 py-4 text-center">No matching activity in this window yet.</p>`;
+    return;
+  }
+  const rows = filtered.map(ev => {
+    const isView = ev.event_type === "page_view";
+    const badgeCls = isView
+      ? "bg-teal-50 text-teal-800 border-teal-200"
+      : "bg-amber-50 text-amber-900 border-amber-200";
+    const devIcon = ev.device_type === "mobile" ? "📱" : (ev.device_type === "tablet" ? "📲" : "💻");
+    return `
+      <tr class="border-b border-stone-100 hover:bg-stone-50/70 transition">
+        <td class="py-2.5 pr-3 text-xs font-semibold text-stone-500 whitespace-nowrap">${escapeHtml(ev.created_at || "")}</td>
+        <td class="py-2.5 pr-3"><span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${badgeCls}">${escapeHtml(ev.label || ev.event_type)}</span></td>
+        <td class="py-2.5 pr-3 text-xs font-bold text-stone-800">${escapeHtml(ev.username || "Guest")}</td>
+        <td class="py-2.5 pr-3 text-xs font-mono text-stone-600">${escapeHtml(ev.route || "/")}</td>
+        <td class="py-2.5 text-xs font-semibold text-stone-500 whitespace-nowrap">${devIcon} ${escapeHtml(ev.device_type || "desktop")}</td>
+      </tr>
+    `;
+  }).join("");
+
+  el.innerHTML = `
+    <table class="w-full text-left border-collapse">
+      <thead>
+        <tr class="border-b border-stone-200 text-[11px] uppercase tracking-wider font-extrabold text-stone-400">
+          <th class="pb-2 pr-3">Time (UTC)</th>
+          <th class="pb-2 pr-3">Event</th>
+          <th class="pb-2 pr-3">Member</th>
+          <th class="pb-2 pr-3">Route</th>
+          <th class="pb-2">Device</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+}
+
+async function loadAnalyticsDashboard() {
+  const kpiGrid = document.getElementById("analytics-kpi-grid");
+  if (!kpiGrid) return;
+  kpiGrid.innerHTML = `<div class="col-span-full text-center py-8 text-stone-500 font-bold">Loading 1st-party analytics...</div>`;
+
+  try {
+    const data = await apiFetch(`/admin/metrics/summary?days=${encodeURIComponent(analyticsSelectedDays)}`);
+    analyticsLatestPayload = data;
+    const s = data.summary || {};
+    const p = data.previous || {};
+
+    // 1. KPI Cards
+    const cards = [
+      { label: "Page Views", value: s.page_views || 0, prev: p.page_views || 0, icon: "👁️", accent: "text-teal-700" },
+      { label: "Unique Visitors", value: s.unique_visitors || 0, prev: p.unique_visitors || 0, icon: "🧭", accent: "text-indigo-700" },
+      { label: "Active Signed-In Members", value: s.active_members || 0, prev: p.active_members || 0, icon: "🙋", accent: "text-emerald-700" },
+      { label: "Member Actions", value: s.total_actions || 0, prev: p.total_actions || 0, icon: "⚡", accent: "text-amber-700" },
+    ];
+    kpiGrid.innerHTML = cards.map(c => `
+      <div class="gd-surface-card p-5 rounded-2xl space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold uppercase tracking-wider text-stone-500">${escapeHtml(c.label)}</span>
+          <span class="text-lg" aria-hidden="true">${c.icon}</span>
+        </div>
+        <div class="text-3xl font-black font-heading ${c.accent}">${Number(c.value).toLocaleString()}</div>
+        <div>${formatAnalyticsDelta(c.value, c.prev)}</div>
+      </div>
+    `).join("");
+
+    // 2. Secondary highlights strip
+    const hlEl = document.getElementById("analytics-highlights-strip");
+    if (hlEl) {
+      const pills = [
+        `✨ ${Number(s.new_signups || 0)} Signups`,
+        `🌟 ${Number(s.kudos_created || 0)} Kudos Given`,
+        `📝 ${Number(s.posts_created || 0)} Posts Shared`,
+        `🔎 ${Number(s.searches || 0)} Searches`,
+        `🤝 ${Number(s.volunteer_connects || 0)} Volunteer Connects`,
+      ];
+      hlEl.innerHTML = pills.map(txt =>
+        `<span class="px-3 py-1.5 rounded-full text-xs font-bold bg-white border border-stone-200/90 text-stone-700 shadow-2xs">${escapeHtml(txt)}</span>`
+      ).join("");
+    }
+
+    // 3. Trend Chart
+    renderAnalyticsTrendChart(data.series || [], data.days || analyticsSelectedDays);
+
+    // 4. Top Pages
+    const pagesEl = document.getElementById("analytics-top-pages");
+    if (pagesEl) {
+      const pages = data.top_pages || [];
+      const maxViews = Math.max(1, ...pages.map(r => Number(r.views || 0)));
+      pagesEl.innerHTML = pages.length === 0
+        ? `<p class="text-sm text-stone-500">No page views recorded yet.</p>`
+        : pages.map(pg => {
+            const pct = Math.max(4, Math.round((Number(pg.views || 0) * 100) / maxViews));
+            return `
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs gap-2">
+                  <a href="/#${escapeHtml(pg.route || '/')}" class="font-mono font-bold text-stone-800 hover:text-teal-700 hover:underline truncate">${escapeHtml(pg.route || "/")}</a>
+                  <span class="font-extrabold text-stone-700 shrink-0">${Number(pg.views || 0)} <span class="text-stone-400 font-semibold">(${Number(pg.unique_visitors || 0)} uniq)</span></span>
+                </div>
+                <div class="w-full h-2 bg-stone-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-teal-600/85 rounded-full" style="width:${pct}%"></div>
+                </div>
+              </div>
+            `;
+          }).join("");
+    }
+
+    // 5. Activity Breakdown
+    const actEl = document.getElementById("analytics-activity-breakdown");
+    if (actEl) {
+      const acts = data.activity_breakdown || [];
+      const maxCnt = Math.max(1, ...acts.map(r => Number(r.count || 0)));
+      actEl.innerHTML = acts.length === 0
+        ? `<p class="text-sm text-stone-500">No member actions recorded in this period yet.</p>`
+        : acts.map(a => {
+            const pct = Math.max(4, Math.round((Number(a.count || 0) * 100) / maxCnt));
+            return `
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs gap-2">
+                  <span class="font-bold text-stone-800 truncate">${escapeHtml(a.label || a.event_type)}</span>
+                  <span class="font-extrabold text-stone-700 shrink-0">${Number(a.count || 0)} <span class="text-stone-400 font-semibold">(${Number(a.unique_actors || 0)} people)</span></span>
+                </div>
+                <div class="w-full h-2 bg-stone-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-amber-500/85 rounded-full" style="width:${pct}%"></div>
+                </div>
+              </div>
+            `;
+          }).join("");
+    }
+
+    // 6. Top Spaces
+    const spacesEl = document.getElementById("analytics-top-spaces");
+    if (spacesEl) {
+      const spaces = data.top_spaces || [];
+      const maxTot = Math.max(1, ...spaces.map(r => Number(r.total || 0)));
+      spacesEl.innerHTML = spaces.length === 0
+        ? `<p class="text-sm text-stone-500">No Space traffic recorded yet in this period.</p>`
+        : spaces.map(sp => {
+            const pct = Math.max(4, Math.round((Number(sp.total || 0) * 100) / maxTot));
+            return `
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs gap-2">
+                  <a href="/#/group/${Number(sp.group_id)}" class="font-bold text-stone-800 hover:text-teal-700 hover:underline truncate">${escapeHtml(sp.name || `Space #${sp.group_id}`)}</a>
+                  <span class="font-extrabold text-stone-700 shrink-0">${Number(sp.views || 0)} views · ${Number(sp.actions || 0)} actions</span>
+                </div>
+                <div class="w-full h-2 bg-stone-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-indigo-500/80 rounded-full" style="width:${pct}%"></div>
+                </div>
+              </div>
+            `;
+          }).join("");
+    }
+
+    // 7. Devices & Referrers
+    const drEl = document.getElementById("analytics-devices-referrers");
+    if (drEl) {
+      const devs = data.device_breakdown || [];
+      const refs = data.top_referrers || [];
+      const devHtml = devs.length === 0
+        ? `<p class="text-xs text-stone-500">No device stats yet.</p>`
+        : `<div class="flex flex-wrap gap-2">${devs.map(d => {
+            const icon = d.device_type === "mobile" ? "📱" : (d.device_type === "tablet" ? "📲" : "💻");
+            return `<span class="px-3 py-1.5 rounded-xl bg-stone-50 border border-stone-200 text-xs font-bold text-stone-700">${icon} ${escapeHtml(d.device_type)}: <strong class="text-stone-950">${Number(d.percent || 0)}%</strong> (${Number(d.count || 0)})</span>`;
+          }).join("")}</div>`;
+      const refHtml = refs.length === 0
+        ? `<p class="text-xs text-stone-500">No referrers recorded yet.</p>`
+        : `<div class="space-y-1.5">${refs.map(r => `
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold text-stone-700">${escapeHtml(r.referrer_domain === "direct" ? "Direct / Bookmark" : r.referrer_domain)}</span>
+              <span class="font-extrabold text-stone-900">${Number(r.views || 0)} views</span>
+            </div>
+          `).join("")}</div>`;
+      drEl.innerHTML = `
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-stone-400">Devices</div>
+          ${devHtml}
+        </div>
+        <div class="space-y-1.5 pt-2 border-t border-stone-100">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-stone-400">Traffic Sources</div>
+          ${refHtml}
+        </div>
+      `;
+    }
+
+    // 8. Recent Activity Table
+    renderAnalyticsRecentTable(data.recent_activity || []);
+  } catch (err) {
+    kpiGrid.innerHTML = `<div class="col-span-full bg-red-50 border border-red-200 rounded-2xl p-6 text-center text-red-800 font-bold">❌ ${escapeHtml(err.message || "Could not load analytics.")}</div>`;
+  }
+}
+window.loadAnalyticsDashboard = loadAnalyticsDashboard;
 
 
 

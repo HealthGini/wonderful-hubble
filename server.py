@@ -60,6 +60,30 @@ CONTENT_SECURITY_POLICY = (
 )
 
 
+def get_embed_frame_ancestors() -> str:
+    """
+    Returns the explicit CSP frame-ancestors allowlist for read-only /embed/* widget routes.
+    Never allows wildcard `*`; defaults to same-origin + NAMI Eastside partner domains.
+    """
+    origins = ["'self'", "https://nami-eastside.org", "https://www.nami-eastside.org"]
+    raw_extra = (os.environ.get("EMBED_ALLOWED_FRAME_ANCESTORS") or "").strip()
+    if raw_extra:
+        for item in raw_extra.split(","):
+            cand = item.strip().rstrip("/")
+            if cand and cand != "*" and (cand.startswith("https://") or cand.startswith("http://localhost") or cand.startswith("http://127.0.0.1")):
+                if cand not in origins:
+                    origins.append(cand)
+    return " ".join(origins)
+
+
+def build_embed_csp() -> str:
+    """Builds CSP for read-only /embed/* pages with explicit partner frame-ancestors."""
+    return CONTENT_SECURITY_POLICY.replace(
+        "frame-ancestors 'none'",
+        f"frame-ancestors {get_embed_frame_ancestors()}",
+    )
+
+
 def get_allowed_cors_origins(host_header: str = "") -> set:
     """Returns the set of explicitly trusted origins for CORS (never wildcard `*`)."""
     allowed = {
@@ -103,12 +127,15 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
     and serves static frontend files.
     """
 
-    def send_security_headers(self):
+    def send_security_headers(self, allow_embed: bool = False):
         """Sends baseline HTTP security headers (CSP, HSTS, X-Content-Type-Options, X-Frame-Options)."""
-        self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        if allow_embed:
+            self.send_header("Content-Security-Policy", build_embed_csp())
+        else:
+            self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+            self.send_header("X-Frame-Options", "DENY")
         self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
 
     def _matched_cors_origin(self) -> str:
@@ -246,8 +273,15 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
         to the response. Defaults to serving index.html for SPA routing support.
         """
         path = self.path.split("?")[0].split("#")[0]
+        is_embed_route = path == "/embed" or path.startswith("/embed/")
+        is_nami_demo_route = path in ("/demo/nami-eastside", "/demo/nami-eastside-embed")
+
         if path == "/":
             path = "/index.html"
+        elif is_embed_route:
+            path = "/embed.html"
+        elif is_nami_demo_route:
+            path = "/demo_nami_embed.html"
         
         real_static = os.path.realpath(STATIC_DIR)
         file_path = os.path.realpath(os.path.join(real_static, path.lstrip("/")))
@@ -262,10 +296,11 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
             or file_path.endswith(".metadata.json")
         ):
             file_path = os.path.join(real_static, "index.html")
+            is_embed_route = False
 
         if not os.path.exists(file_path):
             self.send_response(404)
-            self.send_security_headers()
+            self.send_security_headers(allow_embed=is_embed_route)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.end_headers()
             self.wfile.write(b"404 - Static File Not Found")
@@ -286,7 +321,7 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
             with open(file_path, "rb") as f:
                 content = f.read()
             self.send_response(200)
-            self.send_security_headers()
+            self.send_security_headers(allow_embed=is_embed_route)
             self.send_header("Content-Type", mime_type)
             self.send_header("Content-Length", str(len(content)))
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")

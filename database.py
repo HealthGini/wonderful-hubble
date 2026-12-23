@@ -1703,6 +1703,24 @@ def init_db():
     )
     """)
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS analytics_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_type TEXT NOT NULL,
+        route TEXT DEFAULT '',
+        visitor_hash TEXT NOT NULL,
+        user_id INTEGER DEFAULT NULL,
+        referrer_domain TEXT DEFAULT 'direct',
+        device_type TEXT DEFAULT 'desktop',
+        metadata_json TEXT DEFAULT '{}',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_analytics_created_at ON analytics_events(created_at DESC)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_analytics_type_created ON analytics_events(event_type, created_at DESC)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_analytics_route_created ON analytics_events(route, created_at DESC)")
+
     cursor.execute("SELECT COUNT(*) as count FROM users")
     if cursor.fetchone()["count"] == 0 and is_demo_seed_enabled():
         seed_data(cursor)
@@ -1742,6 +1760,30 @@ def init_db():
                     )
                 cursor.execute("DELETE FROM sessions WHERE user_id = ?", (demo_row["id"],))
                 cursor.execute("UPDATE auth_email_tokens SET used = 1 WHERE user_id = ? AND used = 0", (demo_row["id"],))
+        except Exception:
+            pass
+    else:
+        # When SEED_DEMO=1 in local dev, restore any previously locked demo persona accounts
+        try:
+            placeholders = ",".join("?" for _ in DEMO_PERSONA_EMAILS)
+            cursor.execute(
+                f"SELECT id, email, password_hash, is_site_admin FROM users WHERE LOWER(email) IN ({placeholders})",
+                tuple(e.lower() for e in DEMO_PERSONA_EMAILS),
+            )
+            demo_pw_hash = None
+            for demo_row in cursor.fetchall():
+                demo_email_l = str(demo_row["email"] or "").strip().lower()
+                pw_h = str(demo_row["password_hash"] or "")
+                if pw_h.startswith("LOCKED_DEMO_ACCOUNT$"):
+                    if demo_pw_hash is None:
+                        demo_pw_hash = hash_password("password123")
+                    make_admin = 1 if demo_email_l == "maya@gooddeeds.space" else int(demo_row["is_site_admin"] or 0)
+                    cursor.execute(
+                        "UPDATE users SET password_hash = ?, is_site_admin = ? WHERE id = ?",
+                        (demo_pw_hash, make_admin, demo_row["id"]),
+                    )
+                elif demo_email_l == "maya@gooddeeds.space" and not admin_emails and int(demo_row["is_site_admin"] or 0) != 1:
+                    cursor.execute("UPDATE users SET is_site_admin = 1 WHERE id = ?", (demo_row["id"],))
         except Exception:
             pass
 

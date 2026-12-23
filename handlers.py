@@ -8,8 +8,11 @@ reactions, comments, groups management, invitations, and the spotlight system.
 
 import os
 import re
+import io
+import csv
 import json
 import uuid
+import hashlib
 import secrets
 import datetime
 import sqlite3
@@ -1858,8 +1861,292 @@ def run_conversational_search(raw_message, history=None, user=None, scope=""):
         "suggested_followups": suggested_followups[:3],
     }
 
+# ================== FIRST-PARTY PRIVACY-SAFE ANALYTICS ==================
+CLIENT_ALLOWED_METRIC_EVENTS = {
+    "page_view",
+    "attachment_opened",
+    "search_filter",
+    "volunteer_filter",
+    "share_link_clicked",
+}
+
+ANALYTICS_EVENT_LABELS = {
+    "page_view": "Page View",
+    "signup": "New Signup",
+    "login": "Member Login",
+    "kudos_created": "Kudos Given",
+    "post_created": "Post Created",
+    "comment_created": "Comment Posted",
+    "reaction_toggled": "Reaction Clicked",
+    "space_created": "Space Created",
+    "space_joined": "Space Joined",
+    "space_chat_sent": "Space Chat Sent",
+    "chat_search": "Smart Chat Search",
+    "search_filter": "Feed Search",
+    "volunteer_profile_saved": "Volunteer Profile Saved",
+    "volunteer_connect_sent": "Volunteer Connect Request",
+    "volunteer_filter": "Volunteer Directory Filter",
+    "attachment_opened": "Attachment Opened",
+    "invite_sent": "Invitation Sent",
+    "share_link_clicked": "Share Link Copied",
+}
+
+_analytics_write_counter = 0
+
+
+def compute_daily_visitor_hash(headers) -> str:
+    """
+    Computes a privacy-safe daily-rotating anonymous visitor hash.
+    Raw client IP addresses and full User-Agent strings are NEVER persisted.
+    """
+    day_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    salt = (os.environ.get("ANALYTICS_SALT") or "gooddeeds-first-party-daily-salt-v1").strip()
+    client_ip = get_client_ip(headers)
+    ua = _get_header_ci(headers, "User-Agent")[:120]
+    digest = hashlib.sha256(f"{day_str}|{salt}|{client_ip}|{ua}".encode("utf-8", errors="ignore")).hexdigest()
+    return digest[:16]
+
+
+def detect_device_type(headers) -> str:
+    """Categorizes User-Agent into coarse device classes without storing UA strings."""
+    ua = _get_header_ci(headers, "User-Agent").lower()
+    if any(tok in ua for tok in ("ipad", "tablet", "playbook", "silk")):
+        return "tablet"
+    if any(tok in ua for tok in ("mobile", "iphone", "ipod", "android", "blackberry", "opera mini", "iemobile")):
+        return "mobile"
+    return "desktop"
+
+
+def sanitize_metrics_route(raw_route: str) -> str:
+    """Normalizes SPA/HTTP route paths and strips query strings/tokens so secrets are never logged."""
+    s = str(raw_route or "/").strip()
+    if s.startswith("http://") or s.startswith("https://"):
+        s = urlparse(s).path or "/"
+    if "#" in s:
+        s = s.split("#", 1)[1]
+    if "?" in s:
+        s = s.split("?", 1)[0]
+    s = s.strip()
+    if not s.startswith("/"):
+        s = "/" + s
+    s = re.sub(r"/{2,}", "/", s)
+    if len(s) > 1:
+        s = s.rstrip("/")
+    s = re.sub(r"[^A-Za-z0-9/_-]", "", s)
+    return (s or "/")[:120]
+
+
+def sanitize_referrer_domain(raw_referrer: str, host_hdr: str = "") -> str:
+    """Extracts only the external referrer hostname (no paths or query tokens) or 'direct'."""
+    ref = str(raw_referrer or "").strip()
+    if not ref:
+        return "direct"
+    try:
+        parsed = urlparse(ref)
+        host = (parsed.hostname or "").strip().lower()
+    except Exception:
+        return "direct"
+    if not host:
+        return "direct"
+    if host.startswith("www."):
+        host = host[4:]
+    own_host = (host_hdr or "").split(":")[0].strip().lower()
+    if own_host.startswith("www."):
+        own_host = own_host[4:]
+    if host in ("localhost", "127.0.0.1", "gooddeeds.space", own_host) or host.endswith(".googlers.com"):
+        return "direct"
+    host = re.sub(r"[^a-z0-9.-]", "", host)
+    return host[:80] or "direct"
+
+
+def sanitize_metrics_metadata(raw_meta) -> str:
+    """Serializes compact, PII-free event metadata capped at 512 chars."""
+    if not isinstance(raw_meta, dict):
+        return "{}"
+    safe_dict = {}
+    allowed_keys = {"subtype", "category", "theme", "group_id", "mode", "query_len", "match_count", "action", "count", "item_type"}
+    for k, v in raw_meta.items():
+        ks = str(k).strip()[:32]
+        if ks not in allowed_keys:
+            continue
+        if isinstance(v, (int, float, bool)):
+            safe_dict[ks] = v
+        elif v is not None:
+            safe_dict[ks] = str(v).strip()[:80]
+    encoded = json.dumps(safe_dict, separators=(",", ":"))
+    return encoded if len(encoded) <= 512 else "{}"
+
+
+def record_analytics_event(
+    event_type: str,
+    headers,
+    user_id=None,
+    route: str = "/",
+    referrer: str = "",
+    metadata=None,
+):
+    """Inserts a 1st-party privacy-safe event row into analytics_events (best-effort, never raises)."""
+    global _analytics_write_counter
+    etype = str(event_type or "").strip().lower()[:48]
+    if not etype:
+        return
+    clean_route = sanitize_metrics_route(route)
+    host_hdr = _get_header_ci(headers, "Host")
+    ref_dom = sanitize_referrer_domain(referrer or _get_header_ci(headers, "Referer"), host_hdr)
+    vhash = compute_daily_visitor_hash(headers)
+    device = detect_device_type(headers)
+    meta_str = sanitize_metrics_metadata(metadata)
+    uid_val = int(user_id) if user_id is not None else None
+
+    conn = get_db()
+    try:
+        conn.execute(
+            """
+            INSERT INTO analytics_events (event_type, route, visitor_hash, user_id, referrer_domain, device_type, metadata_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (etype, clean_route, vhash, uid_val, ref_dom, device, meta_str),
+        )
+        _analytics_write_counter += 1
+        if _analytics_write_counter % 250 == 0:
+            try:
+                retention_days = max(7, int(os.environ.get("ANALYTICS_RETENTION_DAYS", "180")))
+            except ValueError:
+                retention_days = 180
+            conn.execute(
+                "DELETE FROM analytics_events WHERE created_at < datetime('now', ?)",
+                (f"-{retention_days} days",),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _csv_safe_cell(val) -> str:
+    """Neutralizes spreadsheet formula injection in exported CSV cells."""
+    s = "" if val is None else str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+def _record_post_dispatch_activity(method, path, headers, body_bytes, status, resp_body):
+    """Automatically records successful server-side user activities in analytics_events."""
+    if not (200 <= int(status) < 300):
+        return
+    if method not in ("POST", "PUT"):
+        return
+    parsed = urlparse(path)
+    path_only = parsed.path.rstrip("/") if len(parsed.path) > 1 else parsed.path
+    if path_only in ("/api/metrics/event", "/api/auth/logout"):
+        return
+
+    req_body = {}
+    if body_bytes:
+        try:
+            req_body = json.loads(body_bytes.decode("utf-8"))
+        except Exception:
+            req_body = {}
+    resp_json = {}
+    if isinstance(resp_body, str) and resp_body.startswith("{"):
+        try:
+            resp_json = json.loads(resp_body)
+        except Exception:
+            resp_json = {}
+
+    user_obj = get_user_from_token(headers)
+    uid = user_obj["id"] if user_obj else None
+    if uid is None and isinstance(resp_json.get("user"), dict):
+        uid = resp_json["user"].get("id")
+
+    event_type = None
+    route = "/"
+    meta = {}
+
+    if path_only == "/api/auth/signup" and method == "POST":
+        event_type = "signup"
+        route = "/signup"
+    elif path_only in ("/api/auth/login", "/api/auth/oauth/google", "/auth/oauth/google", "/api/auth/webauthn/login/verify") and method == "POST":
+        event_type = "login"
+        route = "/feed"
+    elif path_only == "/api/kudos" and method == "POST":
+        event_type = "kudos_created"
+        route = "/give-kudos"
+        if isinstance(req_body, dict) and req_body.get("group_ids"):
+            gids = req_body.get("group_ids")
+            if isinstance(gids, list) and gids:
+                meta["group_id"] = gids[0]
+    elif path_only == "/api/posts" and method == "POST":
+        event_type = "post_created"
+        route = "/create-post"
+        if isinstance(req_body, dict):
+            if req_body.get("subtype"):
+                meta["subtype"] = req_body.get("subtype")
+            if req_body.get("category"):
+                meta["category"] = req_body.get("category")
+            gids = req_body.get("group_ids")
+            if isinstance(gids, list) and gids:
+                meta["group_id"] = gids[0]
+    elif path_only in ("/api/reactions", "/api/react") and method == "POST":
+        event_type = "reaction_toggled"
+        route = "/feed"
+    elif path_only == "/api/comments" and method == "POST":
+        event_type = "comment_created"
+        route = "/feed"
+    elif path_only == "/api/groups" and method == "POST":
+        event_type = "space_created"
+        route = "/groups"
+    elif path_only.startswith("/api/groups/") and path_only.endswith("/join") and method == "POST":
+        parts = path_only.split("/")
+        gid = parts[3] if len(parts) > 3 and parts[3].isdigit() else ""
+        event_type = "space_joined"
+        route = f"/group/{gid}" if gid else "/groups"
+        if gid:
+            meta["group_id"] = int(gid)
+    elif path_only.startswith("/api/groups/") and path_only.endswith("/chat") and method == "POST":
+        parts = path_only.split("/")
+        gid = parts[3] if len(parts) > 3 and parts[3].isdigit() else ""
+        event_type = "space_chat_sent"
+        route = f"/group/{gid}" if gid else "/groups"
+        if gid:
+            meta["group_id"] = int(gid)
+    elif path_only == "/api/chat_search" and method == "POST":
+        event_type = "chat_search"
+        route = "/feed"
+        if isinstance(req_body, dict):
+            q_str = str(req_body.get("query") or req_body.get("message") or "").strip()
+            meta["query_len"] = len(q_str)
+            if isinstance(resp_json.get("matched_items"), list):
+                meta["match_count"] = len(resp_json["matched_items"])
+    elif path_only == "/api/volunteers/me" and method in ("PUT", "POST"):
+        event_type = "volunteer_profile_saved"
+        route = "/volunteers"
+    elif path_only.startswith("/api/volunteers/") and path_only.endswith("/connect") and method == "POST":
+        event_type = "volunteer_connect_sent"
+        route = "/volunteers"
+        if isinstance(req_body, dict) and req_body.get("help_category"):
+            meta["category"] = req_body.get("help_category")
+    elif (path_only.startswith("/api/groups/") and path_only.endswith("/invite") and method == "POST") or (
+        path_only in ("/api/invites/website", "/api/invitations/website") and method == "POST"
+    ):
+        event_type = "invite_sent"
+        route = "/groups"
+
+    if event_type:
+        record_analytics_event(event_type, headers, user_id=uid, route=route, metadata=meta)
+
+
 # ================== MAIN API DISPATCHER ==================
 def handle_api_request(method, path, headers, body_bytes):
+    status, resp_headers, resp_body = _dispatch_api_request(method, path, headers, body_bytes)
+    try:
+        _record_post_dispatch_activity(method, path, headers, body_bytes, status, resp_body)
+    except Exception:
+        pass
+    return status, resp_headers, resp_body
+
+
+def _dispatch_api_request(method, path, headers, body_bytes):
     parsed = urlparse(path)
     path_only = parsed.path
     if len(path_only) > 1:
@@ -5530,7 +5817,6 @@ def handle_api_request(method, path, headers, body_bytes):
             JOIN groups g ON gm.group_id = g.id
             WHERE gm.user_id = ?
             ORDER BY g.name ASC
-            LIMIT 4
         """, (r["user_id"],))
         sp_list = [dict(g) for g in cursor.fetchall()]
         cursor.execute(
@@ -5919,6 +6205,359 @@ def handle_api_request(method, path, headers, body_bytes):
             "connection_id": conn_id,
             "status": next_status,
         })
+
+    # ================== FIRST-PARTY PRIVACY-FIRST ANALYTICS ENDPOINTS ==================
+    if path_only == "/api/metrics/event" and method == "POST":
+        client_ip = get_client_ip(headers)
+        is_allowed, err_msg = check_auth_rate_limit("metrics", client_ip, max_requests=120, window_seconds=60.0)
+        if not is_allowed:
+            return error_response(err_msg, 429)
+        etype = str(body.get("event_type") or "page_view").strip().lower()
+        if etype not in CLIENT_ALLOWED_METRIC_EVENTS:
+            return error_response("Unsupported metric event type.", 400)
+        route_val = str(body.get("route") or "/").strip()
+        ref_val = str(body.get("referrer") or "").strip()
+        meta_val = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+        try:
+            record_analytics_event(
+                event_type=etype,
+                headers=headers,
+                user_id=user["id"] if user else None,
+                route=route_val,
+                referrer=ref_val,
+                metadata=meta_val,
+            )
+        except Exception as e:
+            print(f"⚠️ Analytics write warning: {e}", file=sys.stderr)
+        return json_response({"success": True}, 202)
+
+    if path_only == "/api/admin/metrics/summary" and method == "GET":
+        if not user or user.get("is_site_admin") != 1:
+            return error_response("Forbidden: Requires Site Admin status.", 403)
+        raw_days = (query.get("days", ["7"])[0] or "7").strip()
+        try:
+            days = int(raw_days)
+        except ValueError:
+            days = 7
+        if days not in (1, 7, 30, 90):
+            days = 7
+
+        now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        cur_start = (now_utc - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        prev_start = (now_utc - datetime.timedelta(days=days * 2)).strftime("%Y-%m-%d %H:%M:%S")
+
+        conn = get_db()
+        cursor = conn.cursor()
+
+        # Current & previous period KPI totals
+        def _period_kpis(start_ts: str, end_ts: str = None) -> dict:
+            if end_ts:
+                where_clause = "created_at >= ? AND created_at < ?"
+                params = (start_ts, end_ts)
+            else:
+                where_clause = "created_at >= ?"
+                params = (start_ts,)
+            cursor.execute(
+                f"""
+                SELECT
+                    SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS page_views,
+                    COUNT(DISTINCT visitor_hash) AS unique_visitors,
+                    COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN user_id END) AS active_members,
+                    SUM(CASE WHEN event_type != 'page_view' THEN 1 ELSE 0 END) AS total_actions,
+                    SUM(CASE WHEN event_type = 'signup' THEN 1 ELSE 0 END) AS new_signups,
+                    SUM(CASE WHEN event_type = 'kudos_created' THEN 1 ELSE 0 END) AS kudos_created,
+                    SUM(CASE WHEN event_type = 'post_created' THEN 1 ELSE 0 END) AS posts_created,
+                    SUM(CASE WHEN event_type IN ('chat_search', 'search_filter') THEN 1 ELSE 0 END) AS searches,
+                    SUM(CASE WHEN event_type = 'volunteer_connect_sent' THEN 1 ELSE 0 END) AS volunteer_connects
+                FROM analytics_events
+                WHERE {where_clause}
+                """,
+                params,
+            )
+            r = cursor.fetchone()
+            return {
+                "page_views": int((r["page_views"] if r else 0) or 0),
+                "unique_visitors": int((r["unique_visitors"] if r else 0) or 0),
+                "active_members": int((r["active_members"] if r else 0) or 0),
+                "total_actions": int((r["total_actions"] if r else 0) or 0),
+                "new_signups": int((r["new_signups"] if r else 0) or 0),
+                "kudos_created": int((r["kudos_created"] if r else 0) or 0),
+                "posts_created": int((r["posts_created"] if r else 0) or 0),
+                "searches": int((r["searches"] if r else 0) or 0),
+                "volunteer_connects": int((r["volunteer_connects"] if r else 0) or 0),
+            }
+
+        cur_kpi = _period_kpis(cur_start)
+        prev_kpi = _period_kpis(prev_start, cur_start)
+
+        # Time series (hourly for 24h, daily for 7/30/90d)
+        series = []
+        if days == 1:
+            cursor.execute(
+                """
+                SELECT strftime('%Y-%m-%d %H:00', created_at) AS bucket,
+                       SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS page_views,
+                       COUNT(DISTINCT visitor_hash) AS unique_visitors,
+                       SUM(CASE WHEN event_type != 'page_view' THEN 1 ELSE 0 END) AS actions
+                FROM analytics_events
+                WHERE created_at >= ?
+                GROUP BY bucket
+                ORDER BY bucket ASC
+                """,
+                (cur_start,),
+            )
+            bucket_map = {row["bucket"]: dict(row) for row in cursor.fetchall()}
+            for h_offset in range(23, -1, -1):
+                dt_h = (now_utc - datetime.timedelta(hours=h_offset)).replace(minute=0, second=0, microsecond=0)
+                key = dt_h.strftime("%Y-%m-%d %H:00")
+                hit = bucket_map.get(key) or {}
+                series.append({
+                    "bucket": key,
+                    "label": dt_h.strftime("%H:00"),
+                    "page_views": int(hit.get("page_views") or 0),
+                    "unique_visitors": int(hit.get("unique_visitors") or 0),
+                    "actions": int(hit.get("actions") or 0),
+                })
+        else:
+            cursor.execute(
+                """
+                SELECT strftime('%Y-%m-%d', created_at) AS bucket,
+                       SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS page_views,
+                       COUNT(DISTINCT visitor_hash) AS unique_visitors,
+                       SUM(CASE WHEN event_type != 'page_view' THEN 1 ELSE 0 END) AS actions
+                FROM analytics_events
+                WHERE created_at >= ?
+                GROUP BY bucket
+                ORDER BY bucket ASC
+                """,
+                (cur_start,),
+            )
+            bucket_map = {row["bucket"]: dict(row) for row in cursor.fetchall()}
+            for d_offset in range(days - 1, -1, -1):
+                dt_d = now_utc - datetime.timedelta(days=d_offset)
+                key = dt_d.strftime("%Y-%m-%d")
+                hit = bucket_map.get(key) or {}
+                series.append({
+                    "bucket": key,
+                    "label": dt_d.strftime("%b %d"),
+                    "page_views": int(hit.get("page_views") or 0),
+                    "unique_visitors": int(hit.get("unique_visitors") or 0),
+                    "actions": int(hit.get("actions") or 0),
+                })
+
+        # Top pages
+        cursor.execute(
+            """
+            SELECT route, COUNT(*) AS views, COUNT(DISTINCT visitor_hash) AS unique_visitors
+            FROM analytics_events
+            WHERE event_type = 'page_view' AND created_at >= ?
+            GROUP BY route
+            ORDER BY views DESC, unique_visitors DESC
+            LIMIT 12
+            """,
+            (cur_start,),
+        )
+        top_pages = [dict(r) for r in cursor.fetchall()]
+
+        # Activity breakdown (non-page_view events)
+        cursor.execute(
+            """
+            SELECT event_type, COUNT(*) AS count, COUNT(DISTINCT visitor_hash) AS unique_actors
+            FROM analytics_events
+            WHERE event_type != 'page_view' AND created_at >= ?
+            GROUP BY event_type
+            ORDER BY count DESC
+            LIMIT 20
+            """,
+            (cur_start,),
+        )
+        activity_breakdown = []
+        for r in cursor.fetchall():
+            et = r["event_type"]
+            activity_breakdown.append({
+                "event_type": et,
+                "label": ANALYTICS_EVENT_LABELS.get(et, et.replace("_", " ").title()),
+                "count": int(r["count"] or 0),
+                "unique_actors": int(r["unique_actors"] or 0),
+            })
+
+        # Most active Spaces (by /group/<id> views + group_id metadata)
+        cursor.execute(
+            """
+            SELECT route, metadata_json, event_type
+            FROM analytics_events
+            WHERE created_at >= ? AND (route LIKE '/group/%' OR metadata_json LIKE '%group_id%')
+            """,
+            (cur_start,),
+        )
+        space_counts = {}
+        for r in cursor.fetchall():
+            gid_found = None
+            rt = str(r["route"] or "")
+            if rt.startswith("/group/"):
+                parts_rt = rt.split("/")
+                if len(parts_rt) > 2 and parts_rt[2].isdigit():
+                    gid_found = int(parts_rt[2])
+            if gid_found is None and r["metadata_json"]:
+                try:
+                    mj = json.loads(r["metadata_json"])
+                    if isinstance(mj, dict) and mj.get("group_id") is not None:
+                        gid_found = int(mj["group_id"])
+                except Exception:
+                    pass
+            if gid_found is not None:
+                entry = space_counts.setdefault(gid_found, {"group_id": gid_found, "views": 0, "actions": 0})
+                if r["event_type"] == "page_view":
+                    entry["views"] += 1
+                else:
+                    entry["actions"] += 1
+
+        top_spaces = []
+        if space_counts:
+            gids_list = list(space_counts.keys())
+            ph = ",".join("?" for _ in gids_list)
+            cursor.execute(f"SELECT id, name FROM groups WHERE id IN ({ph})", gids_list)
+            name_map = {int(row["id"]): row["name"] for row in cursor.fetchall()}
+            for gid_k, entry in space_counts.items():
+                if gid_k in name_map:
+                    entry["name"] = name_map[gid_k]
+                    entry["total"] = entry["views"] + entry["actions"]
+                    top_spaces.append(entry)
+            top_spaces.sort(key=lambda x: (-x["total"], -x["views"]))
+            top_spaces = top_spaces[:8]
+
+        # Device breakdown
+        cursor.execute(
+            """
+            SELECT device_type, COUNT(*) AS count
+            FROM analytics_events
+            WHERE created_at >= ?
+            GROUP BY device_type
+            ORDER BY count DESC
+            """,
+            (cur_start,),
+        )
+        raw_devices = [dict(r) for r in cursor.fetchall()]
+        dev_total = sum(int(d["count"] or 0) for d in raw_devices) or 1
+        device_breakdown = [
+            {
+                "device_type": d["device_type"] or "desktop",
+                "count": int(d["count"] or 0),
+                "percent": round((int(d["count"] or 0) * 100.0) / dev_total, 1),
+            }
+            for d in raw_devices
+        ]
+
+        # Top referrers
+        cursor.execute(
+            """
+            SELECT referrer_domain, COUNT(*) AS views
+            FROM analytics_events
+            WHERE event_type = 'page_view' AND created_at >= ?
+            GROUP BY referrer_domain
+            ORDER BY views DESC
+            LIMIT 10
+            """,
+            (cur_start,),
+        )
+        top_referrers = [dict(r) for r in cursor.fetchall()]
+
+        # Recent activity feed (latest 30 events)
+        cursor.execute(
+            """
+            SELECT a.id, a.event_type, a.route, a.device_type, a.referrer_domain, a.metadata_json, a.created_at,
+                   u.username AS username
+            FROM analytics_events a
+            LEFT JOIN users u ON a.user_id = u.id
+            WHERE a.created_at >= ?
+            ORDER BY a.created_at DESC, a.id DESC
+            LIMIT 30
+            """,
+            (cur_start,),
+        )
+        recent_activity = []
+        for r in cursor.fetchall():
+            et = r["event_type"]
+            try:
+                parsed_meta = json.loads(r["metadata_json"] or "{}")
+            except Exception:
+                parsed_meta = {}
+            recent_activity.append({
+                "id": r["id"],
+                "event_type": et,
+                "label": ANALYTICS_EVENT_LABELS.get(et, et.replace("_", " ").title()),
+                "route": r["route"] or "/",
+                "username": r["username"] or "Guest",
+                "device_type": r["device_type"] or "desktop",
+                "referrer_domain": r["referrer_domain"] or "direct",
+                "metadata": parsed_meta,
+                "created_at": r["created_at"],
+            })
+
+        conn.close()
+        return json_response({
+            "success": True,
+            "days": days,
+            "summary": cur_kpi,
+            "previous": prev_kpi,
+            "series": series,
+            "top_pages": top_pages,
+            "activity_breakdown": activity_breakdown,
+            "top_spaces": top_spaces,
+            "device_breakdown": device_breakdown,
+            "top_referrers": top_referrers,
+            "recent_activity": recent_activity,
+        })
+
+    if path_only == "/api/admin/metrics/export" and method == "GET":
+        if not user or user.get("is_site_admin") != 1:
+            return error_response("Forbidden: Requires Site Admin status.", 403)
+        raw_days = (query.get("days", ["30"])[0] or "30").strip()
+        try:
+            days = int(raw_days)
+        except ValueError:
+            days = 30
+        if days not in (1, 7, 30, 90):
+            days = 30
+        now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        cur_start = (now_utc - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT a.created_at, a.event_type, a.route, COALESCE(u.username, 'Guest') AS actor,
+                   a.device_type, a.referrer_domain, a.metadata_json
+            FROM analytics_events a
+            LEFT JOIN users u ON a.user_id = u.id
+            WHERE a.created_at >= ?
+            ORDER BY a.created_at DESC, a.id DESC
+            LIMIT 50000
+            """,
+            (cur_start,),
+        )
+        rows = cursor.fetchall()
+        conn.close()
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["timestamp_utc", "event_type", "route", "actor", "device_type", "referrer_domain", "metadata"])
+        for r in rows:
+            writer.writerow([
+                _csv_safe_cell(r["created_at"]),
+                _csv_safe_cell(r["event_type"]),
+                _csv_safe_cell(r["route"]),
+                _csv_safe_cell(r["actor"]),
+                _csv_safe_cell(r["device_type"]),
+                _csv_safe_cell(r["referrer_domain"]),
+                _csv_safe_cell(r["metadata_json"]),
+            ])
+        csv_body = buf.getvalue()
+        return 200, {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": f'attachment; filename="gooddeeds-analytics-{days}d.csv"',
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+        }, csv_body
 
     # ================== SOURCE CODE BROWSER ENDPOINT ==================
     if path_only in ("/api/source", "/api/code", "/api/browse") and method == "GET":

@@ -175,6 +175,12 @@ button.card-expand-btn {
   min-width: auto;
 }
 
+button.analytics-range-btn,
+a.analytics-range-btn {
+  min-height: 32px;
+  min-width: auto;
+}
+
 .post-content-collapsed {
   max-height: 7.75rem;
   overflow: hidden;
