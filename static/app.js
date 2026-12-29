@@ -326,16 +326,89 @@ let kudosComposerReturnHash = "#/feed";
 let volunteerDirectoryCache = [];
 let volunteerCategoriesCache = [
   "Tutoring & Mentoring",
-  "Senior Companion & Tech Help",
-  "Food & Supply Delivery",
   "Mental Health & Peer Support",
   "Career & Resume Coaching",
+  "Event & Cleanup Crew",
+  "Food & Supply Delivery",
+  "Senior Companion & Tech Help",
   "Home & Yard Assistance",
   "Translation & Navigation",
-  "Event & Cleanup Crew",
   "Legal / Financial Guidance",
   "Other"
 ];
+
+function setPageTitle(pageTitle) {
+  const base = "GoodDeeds.space";
+  if (pageTitle && String(pageTitle).trim()) {
+    document.title = `${String(pageTitle).trim()} — ${base}`;
+  } else {
+    document.title = `${base} — Where Kindness Connects People to the Support They Deserve`;
+  }
+}
+window.setPageTitle = setPageTitle;
+
+function formatRelativeTimestamp(rawTs) {
+  if (!rawTs) return "";
+  const raw = String(rawTs).trim();
+  if (!raw) return "";
+  let parsed = null;
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(raw)) {
+    parsed = new Date(raw.replace(" ", "T") + "Z");
+  } else {
+    parsed = new Date(raw);
+  }
+  if (!parsed || isNaN(parsed.getTime())) return raw;
+
+  const now = new Date();
+  const diffSec = Math.floor((now.getTime() - parsed.getTime()) / 1000);
+  if (diffSec >= 0 && diffSec < 60) return "Just now";
+  if (diffSec >= 60 && diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec >= 3600 && diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  if (diffSec >= 86400 && diffSec < 7 * 86400) {
+    const days = Math.floor(diffSec / 86400);
+    return days === 1 ? "Yesterday" : `${days} days ago`;
+  }
+  const sameYear = parsed.getFullYear() === now.getFullYear();
+  try {
+    return parsed.toLocaleDateString(undefined, sameYear
+      ? { month: "short", day: "numeric" }
+      : { month: "short", day: "numeric", year: "numeric" });
+  } catch (_) {
+    return raw.slice(0, 10);
+  }
+}
+window.formatRelativeTimestamp = formatRelativeTimestamp;
+
+function renderFormattedTimeTag(rawTs) {
+  const label = formatRelativeTimestamp(rawTs);
+  if (!label) return "";
+  let tooltip = String(rawTs || "");
+  try {
+    const d = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(tooltip)
+      ? new Date(tooltip.replace(" ", "T") + "Z")
+      : new Date(tooltip);
+    if (!isNaN(d.getTime())) {
+      tooltip = d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    }
+  } catch (_) {}
+  return `<time datetime="${escapeHtml(String(rawTs || ""))}" title="${escapeHtml(tooltip)}">${escapeHtml(label)}</time>`;
+}
+window.renderFormattedTimeTag = renderFormattedTimeTag;
+
+function closeAllHeaderDropdowns() {
+  const quickDropdown = document.getElementById("quick-nav-dropdown") || document.querySelector("#quick-nav-container div");
+  const spacesBtn = document.getElementById("spaces-menu-btn") || document.querySelector("#quick-nav-container button");
+  if (quickDropdown) {
+    quickDropdown.classList.add("hidden");
+    quickDropdown.style.display = "none";
+  }
+  if (spacesBtn) spacesBtn.setAttribute("aria-expanded", "false");
+  closeProfileDropdown();
+  const notifMenu = document.getElementById("notifications-dropdown-menu");
+  if (notifMenu) notifMenu.classList.add("hidden");
+  closeMobileMenu();
+}
+window.closeAllHeaderDropdowns = closeAllHeaderDropdowns;
 let myVolunteerProfileCache = null;
 let volunteerActiveCategory = "All";
 let volunteerActiveMode = "all";
@@ -349,6 +422,13 @@ let pendingGroupTab = null;
 let _kudosSavedLinkSelection = { start: 0, end: 0 };
 let chatMentionMatches = [];
 let chatMentionActiveIndex = 0;
+
+// Service Hours Logging & Verification State (declared before startup to prevent TDZ errors)
+let serviceHoursCache = [];
+let serviceHoursMeta = {};
+let serviceHoursStatusFilter = "all";
+let activeGroupServiceHours = [];
+let pendingReviewServiceHour = null;
 
 /* ================= INITIALIZATION & ROUTING ================= */
 
@@ -466,8 +546,13 @@ function setupEventListeners() {
   document.addEventListener("click", (e) => {
     const quickContainer = document.getElementById("quick-nav-container");
     if (quickContainer && !quickContainer.contains(e.target)) {
-      const dropdown = quickContainer.querySelector("div");
-      if (dropdown) dropdown.classList.add("hidden");
+      const dropdown = document.getElementById("quick-nav-dropdown") || quickContainer.querySelector("div");
+      const btn = document.getElementById("spaces-menu-btn") || quickContainer.querySelector("button");
+      if (dropdown) {
+        dropdown.classList.add("hidden");
+        dropdown.style.display = "";
+      }
+      if (btn) btn.setAttribute("aria-expanded", "false");
     }
     const profileContainer = document.getElementById("profile-menu-container");
     if (profileContainer && !profileContainer.contains(e.target)) {
@@ -475,12 +560,29 @@ function setupEventListeners() {
     }
   });
 
-  const quickBtn = document.querySelector("#quick-nav-container button");
+  const quickContainerEl = document.getElementById("quick-nav-container");
+  if (quickContainerEl) {
+    quickContainerEl.addEventListener("mouseleave", () => {
+      const dropdown = document.getElementById("quick-nav-dropdown") || quickContainerEl.querySelector("div");
+      if (dropdown) dropdown.style.display = "";
+      const btn = document.getElementById("spaces-menu-btn") || quickContainerEl.querySelector("button");
+      if (btn && dropdown && dropdown.classList.contains("hidden")) {
+        btn.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
+
+  const quickBtn = document.getElementById("spaces-menu-btn") || document.querySelector("#quick-nav-container button");
   if (quickBtn) {
     quickBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const dropdown = document.querySelector("#quick-nav-container div");
-      if (dropdown) dropdown.classList.toggle("hidden");
+      const dropdown = document.getElementById("quick-nav-dropdown") || document.querySelector("#quick-nav-container div");
+      if (dropdown) {
+        dropdown.style.display = "";
+        const willOpen = dropdown.classList.contains("hidden");
+        dropdown.classList.toggle("hidden");
+        quickBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      }
     });
   }
 
@@ -531,12 +633,16 @@ async function handleRoute() {
   if ((!window.location.hash || window.location.hash === "#" || window.location.hash === "#/") &&
       (rawPathname === "/signup" || rawPathname === "/join" || rawPathname === "/register" ||
        rawPathname === "/give-kudos" || rawPathname === "/send-kudos" || rawPathname === "/volunteers" ||
-       rawPathname === "/analytics")) {
+       rawPathname === "/analytics" || rawPathname === "/service-hours" || rawPathname.startsWith("/verify-hours/"))) {
     const routeBase = rawPathname === "/volunteers"
       ? "/volunteers"
       : (rawPathname === "/analytics"
           ? "/analytics"
-          : ((rawPathname === "/give-kudos" || rawPathname === "/send-kudos") ? "/give-kudos" : "/signup"));
+          : (rawPathname === "/service-hours"
+              ? "/service-hours"
+              : (rawPathname.startsWith("/verify-hours/")
+                  ? rawPathname
+                  : ((rawPathname === "/give-kudos" || rawPathname === "/send-kudos") ? "/give-kudos" : "/signup"))));
     const searchQs = (window.location.search || "").replace(/^\?/, "");
     const normalizedHash = searchQs ? `#${routeBase}?${searchQs}` : `#${routeBase}`;
     try {
@@ -551,6 +657,7 @@ async function handleRoute() {
   const path = qIdx === -1 ? rawRoute : rawRoute.slice(0, qIdx);
   const hashParams = new URLSearchParams(qIdx === -1 ? "" : rawRoute.slice(qIdx + 1));
 
+  closeAllHeaderDropdowns();
   hideAllViews();
 
   if (path === "" || path === "/") {
@@ -560,12 +667,14 @@ async function handleRoute() {
         return;
       }
       recordSitePageView("/feed");
+      setPageTitle("Community Feed");
       showView("view-feed");
       loadFeed();
       populateGroupFilterDropdown();
       return;
     }
     recordSitePageView("/");
+    setPageTitle("");
     showView("view-landing");
     loadLandingPreview();
     populateGroupFilterDropdown();
@@ -573,22 +682,50 @@ async function handleRoute() {
   } else {
     recordSitePageView(path || "/");
     if (path === "/feed") {
+      setPageTitle("Community Feed");
       showView("view-feed");
       loadFeed();
       populateGroupFilterDropdown();
     } else if (path.startsWith("/kudos/") || path.startsWith("/post/") || path.startsWith("/posts/")) {
+      setPageTitle(path.startsWith("/kudos/") ? "Community Kudos" : "Community Post");
       showView("view-single-item");
       const id = path.split("/")[2];
       loadSingleItemView(id);
     } else if (path === "/groups") {
+      setPageTitle("Community Spaces");
       showView("view-groups");
       loadGroups();
     } else if (path === "/volunteers") {
+      setPageTitle("Community Volunteers");
       showView("view-volunteers");
       loadVolunteersDirectory();
+    } else if (path === "/service-hours") {
+      if (!currentUser) {
+        pendingAfterAuthRoute = "/service-hours";
+        showToast("Please log in to view and log your service hours.");
+        showView("view-landing");
+        loadLandingPreview();
+        populateGroupFilterDropdown();
+        loadPlatformStats();
+        openModal("modal-login");
+        return;
+      }
+      setPageTitle("Community Service Hours");
+      showView("view-service-hours");
+      loadMyServiceHours();
+    } else if (path.startsWith("/verify-hours/")) {
+      const verifyTok = path.slice("/verify-hours/".length).trim();
+      setPageTitle("Verified Service Hours Transcript");
+      showView("view-verify-hours");
+      loadPublicVerifyHours(verifyTok);
     } else if (path.startsWith("/group/")) {
+      setPageTitle("Community Space");
       showView("view-group-detail");
       activeGroupId = path.split("/")[2];
+      const reqGroupTab = (hashParams.get("tab") || "").trim().toLowerCase();
+      if (reqGroupTab && ["chat", "kudos", "posts", "events", "roster", "resources", "hours"].includes(reqGroupTab)) {
+        pendingGroupTab = reqGroupTab;
+      }
       window.isCalendarCollapsed = true;
       if (typeof updateCalendarCollapseUI === "function") updateCalendarCollapseUI();
       loadGroupDetail(activeGroupId);
@@ -599,17 +736,21 @@ async function handleRoute() {
         openModal("modal-login");
         return;
       }
+      setPageTitle("My Profile");
       showView("view-profile");
       loadUserProfile(currentUser.id);
     } else if (path.startsWith("/user/")) {
+      setPageTitle("Member Profile");
       showView("view-profile");
       const targetId = path.split("/")[2];
       loadUserProfile(targetId);
     } else if (path === "/outbox") {
+      setPageTitle("Email Outbox");
       showView("view-outbox");
       const reqTab = hashParams.get("tab");
       switchOutboxMode(reqTab === "templates" ? "templates" : currentOutboxMode);
     } else if (path === "/reset-password") {
+      setPageTitle("Reset Password");
       pendingPasswordResetToken = (hashParams.get("token") || "").trim();
       if (currentUser) {
         showView("view-feed");
@@ -625,9 +766,11 @@ async function handleRoute() {
         openModal("modal-forgot-password");
       }
     } else if (path === "/verify-email") {
+      setPageTitle("Verify Email");
       const vTok = (hashParams.get("token") || "").trim();
       await processEmailVerificationRoute(vTok);
     } else if (path === "/unsubscribe") {
+      setPageTitle("Email Preferences");
       const uTok = (hashParams.get("token") || "").trim();
       const uCat = (hashParams.get("category") || "all").trim();
       await processUnsubscribeRoute(uTok, uCat);
@@ -638,6 +781,7 @@ async function handleRoute() {
         openModal("modal-login");
         return;
       }
+      setPageTitle("Create New Post");
       const qGroupId = hashParams.get("group_id");
       postComposerOriginGroupId = (qGroupId && !isNaN(parseInt(qGroupId))) ? parseInt(qGroupId) : null;
       const qSubtype = (hashParams.get("subtype") || "").trim().toUpperCase();
@@ -654,6 +798,7 @@ async function handleRoute() {
         openModal("modal-login");
         return;
       }
+      setPageTitle("Give Public Kudos");
       const qGroupId = hashParams.get("group_id") || hashParams.get("space");
       kudosComposerOriginGroupId = (qGroupId && !isNaN(parseInt(qGroupId, 10))) ? parseInt(qGroupId, 10) : null;
       showView("view-give-kudos");
@@ -670,9 +815,11 @@ async function handleRoute() {
         }
         return;
       }
+      setPageTitle("Create Your Account");
       showView("view-signup");
       populateSignupPage(hashParams);
     } else if (path === "/moderation") {
+      setPageTitle("Moderation Queue");
       showView("view-moderation");
       loadModerationQueue();
     } else if (path === "/analytics") {
@@ -681,17 +828,23 @@ async function handleRoute() {
         navigateTo(currentUser ? "/feed" : "/");
         return;
       }
+      setPageTitle("Community Analytics");
       showView("view-analytics");
       loadAnalyticsDashboard();
     } else if (path === "/code" || path === "/source" || path === "/browse") {
+      setPageTitle("Source Code Browser");
       showView("view-code");
       browseSourceFile("server.py");
     } else if (path === "/spotlight" || path === "/gamification" || path === "/halloffame") {
       // Hall of fame / spotlight view is hidden for now; redirect to feed
       window.location.hash = "#/feed";
     } else {
-      showView("view-feed");
-      loadFeed();
+      setPageTitle("Page Not Found");
+      showView("view-not-found");
+      const hint = document.getElementById("not-found-route-hint");
+      if (hint) {
+        hint.textContent = `We couldn't find "${path}". Explore the community using one of the links below.`;
+      }
     }
   }
 }
@@ -706,7 +859,7 @@ function navigateTo(route) {
 }
 
 function hideAllViews() {
-  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-outbox", "view-moderation", "view-analytics", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos"];
+  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-service-hours", "view-verify-hours", "view-outbox", "view-moderation", "view-analytics", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos", "view-not-found"];
   views.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add("hidden");
@@ -974,14 +1127,15 @@ function openModal(modalId) {
     openModal("modal-login");
     return;
   }
-  if (modalId === "modal-support" && !currentUser) {
-    showToast("Please log in to contact customer service.");
-    openModal("modal-login");
-    return;
-  }
 
   const dlg = document.getElementById(modalId);
   if (dlg) {
+    if (modalId === "modal-support") {
+      const guestFields = document.getElementById("supp-guest-fields");
+      const suppEmail = document.getElementById("supp-email");
+      if (guestFields) guestFields.classList.toggle("hidden", Boolean(currentUser));
+      if (suppEmail) suppEmail.required = !currentUser;
+    }
     if (modalId === "modal-edit-profile") populateEditProfileModal();
     if (modalId === "modal-forgot-password") {
       const loginEmailEl = document.getElementById("login-email");
@@ -1108,6 +1262,7 @@ async function checkSession() {
 function updateAuthUI(user) {
   const guestBox = document.getElementById("nav-auth-guest");
   const userBox = document.getElementById("nav-auth-user");
+  const mobileGuestActions = document.getElementById("mobile-guest-actions");
   const mobileActions = document.getElementById("mobile-auth-actions");
   const mobileMenuActions = document.getElementById("mobile-menu-auth-actions");
   if (!guestBox || !userBox) return;
@@ -1115,15 +1270,18 @@ function updateAuthUI(user) {
   const modLink = document.getElementById("nav-moderation-link");
   const analyticsLink = document.getElementById("nav-analytics-link");
   const mobileAnalyticsLink = document.getElementById("mobile-nav-analytics-link");
+  const mobileServiceHoursLink = document.getElementById("mobile-nav-service-hours-link");
   if (user) {
     guestBox.classList.add("hidden");
     userBox.classList.remove("hidden");
+    if (mobileGuestActions) mobileGuestActions.classList.add("hidden");
     if (mobileActions) mobileActions.classList.remove("hidden");
     if (mobileMenuActions) mobileMenuActions.classList.remove("hidden");
     const isAdmin = user.is_site_admin === 1;
     if (modLink) modLink.classList.toggle("hidden", !isAdmin);
     if (analyticsLink) analyticsLink.classList.toggle("hidden", !isAdmin);
     if (mobileAnalyticsLink) mobileAnalyticsLink.classList.toggle("hidden", !isAdmin);
+    if (mobileServiceHoursLink) mobileServiceHoursLink.classList.remove("hidden");
     document.getElementById("nav-user-name").textContent = user.username;
     document.getElementById("nav-user-avatar").src = user.avatar_url;
     currentGroupFilter = "my_spaces";
@@ -1132,17 +1290,33 @@ function updateAuthUI(user) {
   } else {
     guestBox.classList.remove("hidden");
     userBox.classList.add("hidden");
+    if (mobileGuestActions) mobileGuestActions.classList.remove("hidden");
     if (mobileActions) mobileActions.classList.add("hidden");
     if (mobileMenuActions) mobileMenuActions.classList.add("hidden");
     if (modLink) modLink.classList.add("hidden");
     if (analyticsLink) analyticsLink.classList.add("hidden");
     if (mobileAnalyticsLink) mobileAnalyticsLink.classList.add("hidden");
+    if (mobileServiceHoursLink) mobileServiceHoursLink.classList.add("hidden");
     currentGroupFilter = "";
     stopNotificationsPolling();
   }
   populateGroupFilterDropdown();
   syncOutboxAdminControls();
+  syncSpaceChatAuthUI();
 }
+
+function syncSpaceChatAuthUI() {
+  const form = document.getElementById("group-chat-form");
+  const guestPrompt = document.getElementById("group-chat-guest-prompt");
+  if (currentUser) {
+    if (form) form.classList.remove("hidden");
+    if (guestPrompt) guestPrompt.classList.add("hidden");
+  } else {
+    if (form) form.classList.add("hidden");
+    if (guestPrompt) guestPrompt.classList.remove("hidden");
+  }
+}
+window.syncSpaceChatAuthUI = syncSpaceChatAuthUI;
 
 function consumePostAuthDestination() {
   const afterRoute = pendingAfterAuthRoute;
@@ -1313,6 +1487,12 @@ async function handleSignup(e) {
   const phone = document.getElementById("sup-phone").value.trim();
   const avatar_url = document.getElementById("sup-avatar").value.trim();
   const bio = document.getElementById("sup-bio").value.trim();
+  const ageTermsChk = document.getElementById("sup-age-terms-chk");
+  if (ageTermsChk && !ageTermsChk.checked) {
+    showToast("❌ Please confirm you are at least 13 years old and agree to the Terms & Privacy Policy.");
+    ageTermsChk.focus();
+    return;
+  }
   const otpSection = document.getElementById("signup-otp-section");
   const otpInput = document.getElementById("sup-otp-code");
   const submitBtn = document.getElementById("btn-signup-submit");
@@ -1368,7 +1548,8 @@ async function handleSignup(e) {
         avatar_url,
         bio,
         otp_code,
-        require_otp: true
+        require_otp: true,
+        age_confirmed: true
       })
     });
     resetSignupOtpStep();
@@ -1526,7 +1707,7 @@ async function loadQuickNavGroups() {
       container.innerHTML = `<p class="px-4 py-3 text-slate-500 text-sm font-medium">You haven't joined any spaces yet. Explore above!</p>`;
     } else {
       container.innerHTML = groups.map(g => `
-        <a href="/#/group/${Number(g.id)}" class="flex items-center space-x-3 px-4 py-3 hover:bg-teal-50 transition touch-target border-b border-stone-100 last:border-0">
+        <a href="/#/group/${Number(g.id)}" onclick="closeAllHeaderDropdowns()" class="flex items-center space-x-3 px-4 py-3 hover:bg-teal-50 transition touch-target border-b border-stone-100 last:border-0">
           <img src="${escapeHtml(sanitizeSafeHttpUrl(g.icon_url))}" alt="${escapeHtml(g.name)}" class="w-8 h-8 rounded-xl object-cover shrink-0">
           <span class="font-black text-stone-800 text-base truncate">${escapeHtml(g.name)}</span>
         </a>
@@ -1929,22 +2110,23 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
   const shouldTruncatePost = !isKudos && !forceFullPostContent && isLongPostContent(item.content);
   const isPostTextExpanded = !shouldTruncatePost || expandedLongPosts.has(Number(item.id));
   
+  const isSinglePage = Boolean(searchContext && searchContext.isSinglePage);
   // Clean inline "Posted in ..." Space links (no pill clutter or duplicate 👥 emojis)
   const allGroups = item.groups || [];
   const renderSpaceAnchor = g =>
-    `<a href="/#/group/${Number(g.id)}" class="font-semibold text-stone-700 hover:text-teal-700 hover:underline transition">${escapeHtml(formatSpaceLinkLabel(g.name))}</a>`;
+    `<a href="/#/group/${Number(g.id)}" class="gd-meta-link font-semibold text-stone-700 hover:text-teal-700 hover:underline transition">${escapeHtml(formatSpaceLinkLabel(g.name))}</a>`;
   const visibleGroups = allGroups.slice(0, 2);
   const hiddenGroups = allGroups.slice(2);
   const postedInSpacesHtml = allGroups.length > 0 ? `
-    <div class="card-spaces-line flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-stone-500 pt-0.5">
-      <span class="font-medium text-stone-400">Posted in</span>
-      ${visibleGroups.map(renderSpaceAnchor).join('<span class="text-stone-300 select-none" aria-hidden="true">·</span>')}
+    <div class="card-spaces-line flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-stone-600 pt-0.5">
+      <span class="font-medium text-stone-600">Posted in</span>
+      ${visibleGroups.map(renderSpaceAnchor).join('<span class="text-stone-400 select-none" aria-hidden="true">·</span>')}
       ${hiddenGroups.length > 0 ? `
         <span class="hidden inline-flex flex-wrap items-center gap-x-1.5">
-          <span class="text-stone-300 select-none" aria-hidden="true">·</span>
-          ${hiddenGroups.map(renderSpaceAnchor).join('<span class="text-stone-300 select-none" aria-hidden="true">·</span>')}
+          <span class="text-stone-400 select-none" aria-hidden="true">·</span>
+          ${hiddenGroups.map(renderSpaceAnchor).join('<span class="text-stone-400 select-none" aria-hidden="true">·</span>')}
         </span>
-        <button type="button" onclick="this.classList.add('hidden'); const el=this.previousElementSibling; if(el) el.classList.remove('hidden');" class="card-topic-link text-xs font-semibold text-teal-700 hover:underline" title="${escapeHtml(hiddenGroups.map(g => formatSpaceLinkLabel(g.name)).join(', '))}">+${hiddenGroups.length} more</button>
+        <button type="button" onclick="this.classList.add('hidden'); const el=this.previousElementSibling; if(el) el.classList.remove('hidden');" class="card-topic-link gd-meta-link text-xs font-semibold text-teal-700 hover:underline" title="${escapeHtml(hiddenGroups.map(g => formatSpaceLinkLabel(g.name)).join(', '))}">+${hiddenGroups.length} more</button>
       ` : ""}
     </div>
   ` : "";
@@ -1989,9 +2171,9 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
         <div class="flex justify-between items-baseline">
           <a href="/#/user/${encodeURIComponent(c.author_name || '')}" class="font-black text-stone-900 hover:underline truncate">${escapeHtml(c.author_name)}</a>
           <div class="flex items-center space-x-2 shrink-0 pl-2">
-            <span class="text-xs text-stone-400 font-bold">${escapeHtml(c.created_at)}</span>
-            ${canReportComment ? `<button type="button" onclick="openReportModal('COMMENT', ${c.id})" class="text-xs text-stone-400 hover:text-amber-700 font-bold" title="Report comment">🚩</button>` : ""}
-            ${canDeleteComment ? `<button type="button" onclick="deleteComment(${c.id}, ${item.id})" class="text-xs text-stone-400 hover:text-red-600 font-bold" title="Delete comment">🗑️</button>` : ""}
+            <span class="text-xs text-stone-600 font-bold">${renderFormattedTimeTag(c.created_at)}</span>
+            ${canReportComment ? `<button type="button" onclick="openReportModal('COMMENT', ${c.id})" class="text-xs text-stone-600 hover:text-amber-700 font-bold" title="Report comment">🚩</button>` : ""}
+            ${canDeleteComment ? `<button type="button" onclick="deleteComment(${c.id}, ${item.id})" class="text-xs text-stone-600 hover:text-red-600 font-bold" title="Delete comment">🗑️</button>` : ""}
           </div>
         </div>
         <p class="text-stone-800 pt-0.5 font-medium whitespace-pre-line break-words">${linkifyEscapedHtml(escapeHtml(c.content))}</p>
@@ -2064,8 +2246,8 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
               <a href="/#/user/${item.author_id}" class="hover:underline text-amber-950 bg-amber-100/80 border border-amber-300 px-2 py-0.5 rounded-full text-xs">${highlightSearchMatches(item.author_name || "Anonymous", q)}</a>
             </div>
           `}
-          <span class="text-xs text-slate-500 font-semibold shrink-0">
-            ${!isKudos ? `by <a href="/#/user/${item.author_id}" class="hover:underline text-slate-700 font-bold">${highlightSearchMatches(item.author_name || "Anonymous", q)}</a> • ` : ""}⏱️ ${escapeHtml(item.created_at)}
+          <span class="text-xs text-slate-600 font-semibold shrink-0">
+            ${!isKudos ? `by <a href="/#/user/${item.author_id}" class="hover:underline text-slate-700 font-bold">${highlightSearchMatches(item.author_name || "Anonymous", q)}</a> • ` : ""}⏱️ ${renderFormattedTimeTag(item.created_at)}
           </span>
         </div>
         ${postedInSpacesHtml}
@@ -2127,15 +2309,15 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
               <span class="absolute -bottom-1 -right-1 text-sm bg-amber-400 text-white rounded-full w-5 h-5 flex items-center justify-center shadow" title="Kudos Recipient">🌟</span>
             </a>
             <div>
-              <div class="text-lg font-bold text-slate-900 flex items-center flex-wrap gap-1.5">
+              ${isSinglePage ? `<h1 class="text-lg sm:text-xl font-bold text-slate-900 flex items-center flex-wrap gap-1.5">` : `<div class="text-lg font-bold text-slate-900 flex items-center flex-wrap gap-1.5">`}
                 <a href="/#/user/${item.recipient_id}" class="hover:text-amber-700 transition font-extrabold text-slate-900">${recipientName}</a>
-                <span class="text-amber-700 font-extrabold text-base">received Kudos from</span>
+                <span class="text-amber-800 font-extrabold text-base">received Kudos from</span>
                 <a href="/#/user/${item.author_id}" class="hover:underline font-bold text-amber-950 bg-amber-100/80 border border-amber-300 px-3 py-0.5 rounded-full text-sm">${authorName}</a>
-              </div>
-              <div class="text-xs text-slate-500 font-medium pt-0.5">
-                <span>⏱️ ${escapeHtml(item.created_at)}</span>
-                <span class="px-2">•</span>
-                <a href="${itemLink}" class="text-slate-500 hover:text-amber-700 transition">Direct Share Link ↗</a>
+              ${isSinglePage ? `</h1>` : `</div>`}
+              <div class="text-xs text-slate-600 font-medium pt-0.5 flex flex-wrap items-center gap-x-2">
+                <span>⏱️ ${renderFormattedTimeTag(item.created_at)}</span>
+                <span aria-hidden="true">•</span>
+                <a href="${itemLink}" class="gd-meta-link text-slate-600 hover:text-amber-800 hover:underline transition font-semibold">Direct Share Link ↗</a>
               </div>
               ${postedInSpacesHtml}
             </div>
@@ -2146,12 +2328,12 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
             <div>
               <div class="text-lg font-bold text-slate-900 flex items-center flex-wrap gap-1.5">
                 <a href="/#/user/${item.author_id}" class="hover:text-indigo-600 transition">${authorName}</a>
-                <span class="text-xs text-slate-400 font-semibold">shared a post</span>
+                <span class="text-xs text-slate-600 font-semibold">shared a post</span>
               </div>
-              <div class="text-xs text-slate-400 font-medium pt-0.5">
-                <span>⏱️ ${escapeHtml(item.created_at)}</span>
-                <span class="px-2">•</span>
-                <a href="${itemLink}" class="text-slate-400 hover:text-indigo-600 transition">Direct Share Link ↗</a>
+              <div class="text-xs text-slate-600 font-medium pt-0.5 flex flex-wrap items-center gap-x-2">
+                <span>⏱️ ${renderFormattedTimeTag(item.created_at)}</span>
+                <span aria-hidden="true">•</span>
+                <a href="${itemLink}" class="gd-meta-link text-slate-600 hover:text-indigo-700 hover:underline transition font-semibold">Direct Share Link ↗</a>
               </div>
               ${postedInSpacesHtml}
             </div>
@@ -2161,7 +2343,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
 
       <!-- Main Body Content -->
       <div class="space-y-3">
-        ${!isKudos && item.title && !isCompactSearch ? `<h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight"><a href="${itemLink}" class="hover:text-indigo-600 transition">${escapeHtml(item.title)}</a></h2>` : ""}
+        ${!isKudos && item.title && !isCompactSearch ? (isSinglePage ? `<h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">${escapeHtml(item.title)}</h1>` : `<h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight"><a href="${itemLink}" class="hover:text-indigo-600 transition">${escapeHtml(item.title)}</a></h2>`) : ""}
         ${isKudos ? `
           <div class="bg-amber-100/40 border border-amber-300/80 rounded-2xl p-4 sm:p-5 text-slate-900 text-lg font-semibold leading-relaxed shadow-xs break-words flex items-start gap-2.5">
             <span class="text-amber-500 font-serif text-3xl leading-none select-none shrink-0 mt-0.5" aria-hidden="true">“</span>
@@ -2223,12 +2405,17 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
       <!-- Emoji Reactions Bar -->
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
         <div class="flex flex-wrap items-center gap-2">
-          <span class="text-xs font-black text-stone-400 uppercase tracking-wider pr-1">Celebrate:</span>
+          <span class="text-xs font-black text-stone-600 uppercase tracking-wider pr-1">Celebrate:</span>
           ${reactionsHtml}
         </div>
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${currentUser && !isKudos && (itemSubtypes.includes("EVENT") || Boolean(item.event_date)) ? `
+            <button type="button" data-ev-id="${Number(item.id)}" data-ev-gid="${(item.groups && item.groups.length > 0) ? Number(item.groups[0].id) : ''}" data-ev-title="${escapeHtml(item.title || '')}" data-ev-date="${escapeHtml(item.event_date || '')}" onclick="openLogServiceHoursFromEventBtn(this)" class="sh-action-btn text-xs font-extrabold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg transition inline-flex items-center gap-1" title="Log volunteer service hours for this event">
+              <span>⏱️</span><span>Log Hours</span>
+            </button>
+          ` : ""}
           ${currentUser && Number(currentUser.id) !== Number(item.author_id) ? `
-            <button type="button" onclick="openReportModal('${isKudos ? 'KUDOS' : 'POST'}', ${item.id})" class="text-xs font-bold text-stone-400 hover:text-amber-700 px-2.5 py-1 rounded-lg hover:bg-stone-100 transition flex items-center space-x-1" title="Report content">
+            <button type="button" onclick="openReportModal('${isKudos ? 'KUDOS' : 'POST'}', ${item.id})" class="text-xs font-bold text-stone-600 hover:text-amber-800 px-2.5 py-1 rounded-lg hover:bg-stone-100 transition flex items-center space-x-1" title="Report content">
               <span>🚩</span><span>Report</span>
             </button>
           ` : ""}
@@ -2297,8 +2484,18 @@ async function loadPlatformStats() {
         elSpaces.textContent = Number(res.stats.active_spaces).toLocaleString();
       }
       const elVols = document.getElementById("stat-active-volunteers");
-      if (elVols && res.stats.active_volunteers !== undefined) {
-        elVols.textContent = Number(res.stats.active_volunteers).toLocaleString();
+      const elVolsWrap = document.getElementById("stat-active-volunteers-wrap");
+      if (res.stats.active_volunteers !== undefined) {
+        const volCount = Number(res.stats.active_volunteers || 0);
+        if (volCount > 0) {
+          if (elVolsWrap) {
+            elVolsWrap.innerHTML = `<span id="stat-active-volunteers">${volCount.toLocaleString()}</span> ${volCount === 1 ? "Volunteer" : "Volunteers"} Ready`;
+          } else if (elVols) {
+            elVols.textContent = volCount.toLocaleString();
+          }
+        } else if (elVolsWrap) {
+          elVolsWrap.textContent = "Become a Volunteer →";
+        }
       }
     }
   } catch (err) {
@@ -2332,6 +2529,9 @@ async function loadLandingPreview(isLoadMore = false) {
   let reqOffset = landingPreviewOffset;
 
   let url = `/feed?sort=smart&limit=${reqLimit}&offset=${reqOffset}&`;
+  if (!isCompactSearch && !landingGroupFilter && !landingThemeFilter) {
+    url += "exclude_past_events=1&diversify=1&";
+  }
   if (landingGroupFilter) url += `group_id=${encodeURIComponent(landingGroupFilter)}&`;
   if (landingTypeFilter) url += `filter_type=${encodeURIComponent(landingTypeFilter)}&`;
   if (landingThemeFilter) url += `theme=${encodeURIComponent(landingThemeFilter)}&`;
@@ -2951,10 +3151,17 @@ async function loadSingleItemView(id) {
   }
   const container = document.getElementById("single-item-container");
   if (!container) return;
-  container.innerHTML = `<p class="text-center font-bold text-xl text-stone-500 py-12">Loading celebration...</p>`;
+  container.innerHTML = `<p class="text-center font-bold text-xl text-stone-600 py-12">Loading post...</p>`;
   try {
     const data = await apiFetch(`/feed/${id}`);
-    container.innerHTML = renderFeedCard(data.item, false, { forceExpandContent: true });
+    const it = data.item;
+    if (it) {
+      const pageLabel = it.item_type === "KUDOS"
+        ? `Kudos for ${it.recipient_name || "Community Member"}`
+        : (it.title || "Community Post");
+      setPageTitle(pageLabel);
+    }
+    container.innerHTML = renderFeedCard(data.item, false, { forceExpandContent: true, isSinglePage: true });
   } catch (err) {
     container.innerHTML = `
       <div class="bg-white p-12 rounded-3xl border-2 border-red-200 text-center space-y-4">
@@ -4415,8 +4622,8 @@ async function loadGroups(searchQuery = "") {
           <div class="flex items-center space-x-4">
             <img src="${escapeHtml(sanitizeSafeHttpUrl(g.icon_url))}" alt="${escapeHtml(g.name)}" class="w-16 h-16 rounded-2xl object-cover border-2 border-teal-600/40 shadow-sm">
             <div>
-              <h3 class="text-2xl font-black text-stone-900 leading-tight">${escapeHtml(g.name)}</h3>
-              <span class="text-xs font-bold text-stone-400">👥 ${Number(g.member_count || 0)} active members</span>
+              <h2 class="text-2xl font-black text-stone-900 leading-tight">${escapeHtml(g.name)}</h2>
+              <span class="text-xs font-bold text-stone-600">👥 ${Number(g.member_count || 0)} active members</span>
             </div>
           </div>
           <p class="text-stone-600 font-medium text-base leading-relaxed">${escapeHtml(g.description)}</p>
@@ -4506,6 +4713,8 @@ async function loadGroupDetail(gid) {
   try {
     const data = await apiFetch(`/groups/${gid}`);
     activeGroupData = data.group;
+    setPageTitle(activeGroupData.name || "Community Space");
+    syncSpaceChatAuthUI();
 
     const isMember = activeGroupData.is_joined;
     const isGroupAdmin = activeGroupData.is_admin;
@@ -4534,42 +4743,59 @@ async function loadGroupDetail(gid) {
     const memberBtnText = memberCount > 0 ? `Members List (${memberCount})` : `Members List`;
 
     headerContainer.innerHTML = inviteBannerHtml + `
-      <div class="flex items-center space-x-6">
-        <img src="${escapeHtml(sanitizeSafeHttpUrl(activeGroupData.icon_url))}" alt="${escapeHtml(activeGroupData.name)}" class="w-24 h-24 rounded-3xl object-cover border-4 border-teal-700 shadow-md">
-        <div class="space-y-2">
-          <div class="flex items-center space-x-3">
-            <h1 class="text-3xl sm:text-4xl font-black text-stone-900">${escapeHtml(activeGroupData.name)}</h1>
-            ${(isGroupAdmin || isSiteAdmin) ? `<span class="px-3 py-1 bg-amber-500 text-white font-black text-xs rounded-full shadow-xs">Space Admin</span>` : ""}
+      <div class="flex flex-col sm:flex-row items-start gap-5 sm:gap-6">
+        <img src="${escapeHtml(sanitizeSafeHttpUrl(activeGroupData.icon_url))}" alt="${escapeHtml(activeGroupData.name)}" class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl object-cover border-4 border-teal-700 shadow-md shrink-0">
+        <div class="space-y-2.5 flex-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <h1 class="text-2xl sm:text-4xl font-black text-stone-900 tracking-tight leading-tight">${escapeHtml(activeGroupData.name)}</h1>
+            ${(isGroupAdmin || isSiteAdmin) ? `<span class="px-3 py-1 bg-amber-700 text-white font-black text-xs rounded-full shadow-xs whitespace-nowrap shrink-0">Space Admin</span>` : ""}
           </div>
-          <p class="text-stone-700 font-medium text-lg max-w-2xl break-words">${linkifyEscapedHtml(escapeHtml(activeGroupData.description))}</p>
-          <div class="flex flex-wrap gap-2 pt-1">
-            ${(activeGroupData.themes || []).map(t => `<span class="px-3 py-1 bg-stone-200 text-stone-800 font-bold text-xs rounded-full">${escapeHtml(t)}</span>`).join("")}
+          <p class="text-stone-700 font-medium text-base sm:text-lg leading-relaxed max-w-4xl break-words">${linkifyEscapedHtml(escapeHtml(activeGroupData.description))}</p>
+          <div class="flex flex-wrap gap-2 pt-0.5">
+            ${(activeGroupData.themes || []).map(t => `<span class="px-3 py-1 bg-stone-100 text-stone-800 border border-stone-200 font-bold text-xs rounded-full">${escapeHtml(t)}</span>`).join("")}
           </div>
         </div>
       </div>
 
-      <div class="pt-4 md:pt-0 shrink-0 flex flex-wrap sm:flex-row gap-3 items-center justify-end">
-        ${(isGroupAdmin || isSiteAdmin) ? `
-          <button type="button" id="btn-edit-space" onclick="openEditGroupModal(${gid})" class="px-5 py-3.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-black text-sm rounded-2xl shadow-xs transition touch-target flex items-center space-x-1.5">
-            <span>✏️</span>
-            <span>Edit Space</span>
+      <div class="pt-4 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2.5">
+          ${(isGroupAdmin || isSiteAdmin) ? `
+            <button type="button" id="btn-edit-space" onclick="openEditGroupModal(${gid})" class="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-sm rounded-2xl shadow-xs transition touch-target inline-flex items-center gap-1.5">
+              <span>✏️</span>
+              <span>Edit Space</span>
+            </button>
+          ` : ""}
+          <button type="button" id="btn-space-members-link" onclick="switchGroupTab('roster')" class="px-4 py-2.5 bg-stone-100 hover:bg-amber-100/80 text-stone-800 hover:text-amber-950 border border-stone-300 font-extrabold text-sm rounded-2xl shadow-xs transition touch-target inline-flex items-center gap-1.5">
+            <span>👥</span>
+            <span>${memberBtnText}</span>
           </button>
+          ${!currentUser ? `
+            <button onclick="openModal('modal-login')" class="px-6 py-2.5 bg-amber-700 hover:bg-amber-800 text-white font-black text-sm sm:text-base rounded-2xl shadow transition touch-target">Log In to Join</button>
+          ` : isMember ? `
+            <button type="button" onclick="openLogServiceHoursModal({ groupId: ${Number(gid)} })" class="px-4 py-2.5 bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200 font-extrabold text-sm rounded-2xl shadow-xs transition touch-target inline-flex items-center gap-1.5"><span>⏱️</span><span>Log Hours</span></button>
+            <button onclick="openGroupInviteModal()" class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm rounded-2xl shadow-xs transition touch-target inline-flex items-center gap-1.5"><span>💌</span><span>Invite Others to Join</span></button>
+          ` : `
+            <button onclick="toggleGroupMembership(${gid}, 'join')" class="px-6 py-2.5 bg-teal-800 hover:bg-teal-900 text-white font-black text-sm sm:text-base rounded-2xl shadow-sm transition touch-target">+ Join Space</button>
+          `}
+        </div>
+        ${(currentUser && isMember) ? `
+          <button id="btn-leave-space" onclick="toggleGroupMembership(${gid}, 'leave')" class="px-3.5 py-2 bg-stone-100 hover:bg-red-50 text-stone-600 hover:text-red-700 border border-stone-200 hover:border-red-200 font-bold text-xs rounded-xl transition touch-target">Leave Space</button>
         ` : ""}
-        <button type="button" id="btn-space-members-link" onclick="switchGroupTab('roster')" class="px-6 py-3.5 bg-stone-100 hover:bg-amber-100/80 text-stone-800 hover:text-amber-950 border border-stone-300 font-black text-sm rounded-2xl shadow-xs transition touch-target flex items-center space-x-2">
-          <span>👥</span>
-          <span>${memberBtnText}</span>
-        </button>
-        ${!currentUser ? `
-          <button onclick="openModal('modal-login')" class="px-8 py-4 bg-amber-600 hover:bg-amber-700 text-white font-black text-lg rounded-2xl shadow transition touch-target">Log In to Join</button>
-        ` : isMember ? `
-          <button onclick="openGroupInviteModal()" class="px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-2xl shadow transition touch-target flex items-center space-x-2"><span>💌</span><span>Invite Others to Join</span></button>
-          <button id="btn-leave-space" onclick="toggleGroupMembership(${gid}, 'leave')" class="px-4 py-2 bg-stone-100 hover:bg-red-50 text-stone-500 hover:text-red-700 border border-stone-200 hover:border-red-200 font-bold text-xs rounded-xl transition touch-target">Leave Space</button>
-        ` : `
-          <button onclick="toggleGroupMembership(${gid}, 'join')" class="px-8 py-3.5 bg-teal-800 hover:bg-teal-900 text-white font-black text-base rounded-2xl shadow-lg transition touch-target">+ Join Space Free</button>
-        `}
       </div>
     `;
     renderGroupCrisisSafetyBanner(activeGroupData);
+
+    // Show/hide Space Admin Service Hours Verification tab & pending badge
+    const hoursTabBtn = document.getElementById("gtab-hours");
+    const hoursBadgeEl = document.getElementById("gtab-hours-badge");
+    const pendingHoursCnt = Number(activeGroupData.pending_service_hours_count || 0);
+    if (hoursTabBtn) {
+      hoursTabBtn.classList.toggle("hidden", !isAdmin);
+    }
+    if (hoursBadgeEl) {
+      hoursBadgeEl.textContent = String(pendingHoursCnt);
+      hoursBadgeEl.classList.toggle("hidden", !(isAdmin && pendingHoursCnt > 0));
+    }
 
     // Admin resource curation form is kept hidden from space tab view
     const curateBox = document.getElementById("admin-curate-box");
@@ -4579,7 +4805,10 @@ async function loadGroupDetail(gid) {
 
     if (typeof renderGroupCalendar === "function") renderGroupCalendar();
     if (typeof updateCalendarCollapseUI === "function") updateCalendarCollapseUI();
-    const initialTab = pendingGroupTab || "chat";
+    let initialTab = pendingGroupTab || "chat";
+    if (initialTab === "hours" && !isAdmin) {
+      initialTab = "chat";
+    }
     pendingGroupTab = null;
     switchGroupTab(initialTab);
   } catch (err) {
@@ -4606,7 +4835,7 @@ async function toggleGroupMembership(gid, action) {
 }
 
 function switchGroupTab(tabName) {
-  ["chat", "kudos", "posts", "events", "roster", "resources"].forEach(t => {
+  ["chat", "kudos", "posts", "events", "roster", "resources", "hours"].forEach(t => {
     const btn = document.getElementById(`gtab-${t}`);
     const box = document.getElementById(`gcontent-${t}`);
     if (box) {
@@ -4614,10 +4843,12 @@ function switchGroupTab(tabName) {
       else box.classList.add("hidden");
     }
     if (btn) {
+      const keepHidden = (t === "hours" && btn.classList.contains("hidden"));
+      const extraFlex = t === "hours" ? " inline-flex items-center gap-2" : "";
       if (t === tabName) {
-        btn.className = "gtab-btn px-5 py-3.5 font-black text-lg border-b-4 border-amber-600 text-amber-800 transition touch-target shrink-0";
+        btn.className = `${keepHidden ? "hidden " : ""}gtab-btn px-5 py-3.5 font-black text-lg border-b-4 border-amber-600 text-amber-800 transition touch-target shrink-0${extraFlex}`;
       } else {
-        btn.className = "gtab-btn px-5 py-3.5 font-black text-lg border-b-4 border-transparent text-stone-500 hover:text-stone-800 transition touch-target shrink-0";
+        btn.className = `${keepHidden ? "hidden " : ""}gtab-btn px-5 py-3.5 font-black text-lg border-b-4 border-transparent text-stone-500 hover:text-stone-800 transition touch-target shrink-0${extraFlex}`;
       }
     }
   });
@@ -4625,9 +4856,9 @@ function switchGroupTab(tabName) {
   const membersHeaderBtn = document.getElementById("btn-space-members-link");
   if (membersHeaderBtn) {
     if (tabName === "roster") {
-      membersHeaderBtn.className = "px-6 py-3.5 bg-amber-500 text-white border border-amber-600 font-black text-sm rounded-2xl shadow-sm transition touch-target flex items-center space-x-2";
+      membersHeaderBtn.className = "px-4 py-2.5 bg-amber-700 text-white border border-amber-800 font-extrabold text-sm rounded-2xl shadow-sm transition touch-target inline-flex items-center gap-1.5";
     } else {
-      membersHeaderBtn.className = "px-6 py-3.5 bg-stone-100 hover:bg-amber-100/80 text-stone-800 hover:text-amber-950 border border-stone-300 font-black text-sm rounded-2xl shadow-xs transition touch-target flex items-center space-x-2";
+      membersHeaderBtn.className = "px-4 py-2.5 bg-stone-100 hover:bg-amber-100/80 text-stone-800 hover:text-amber-950 border border-stone-300 font-extrabold text-sm rounded-2xl shadow-xs transition touch-target inline-flex items-center gap-1.5";
     }
   }
 
@@ -4637,6 +4868,7 @@ function switchGroupTab(tabName) {
   if (tabName === "events") renderGroupEvents();
   if (tabName === "roster") renderGroupRoster();
   if (tabName === "resources") renderGroupResources();
+  if (tabName === "hours") loadGroupServiceHours(activeGroupId);
 }
 
 async function renderGroupKudos() {
@@ -4805,9 +5037,9 @@ function renderGroupChatList() {
             ${bcastBadge}
           </div>
           <div class="flex items-center space-x-2 shrink-0">
-            <span class="text-xs text-slate-400 font-medium">${escapeHtml(m.created_at)}</span>
-            ${canReportMsg ? `<button type="button" onclick="openReportModal('CHAT', ${m.id})" class="text-xs text-slate-400 hover:text-amber-700 font-bold" title="Report chat message">🚩</button>` : ""}
-            ${canDeleteMsg ? `<button type="button" onclick="deleteGroupChatMessage(${m.id})" class="text-xs text-slate-400 hover:text-red-600 font-bold" title="Delete chat message">🗑️</button>` : ""}
+            <span class="text-xs text-slate-600 font-medium">${renderFormattedTimeTag(m.created_at)}</span>
+            ${canReportMsg ? `<button type="button" onclick="openReportModal('CHAT', ${m.id})" class="text-xs text-slate-600 hover:text-amber-700 font-bold" title="Report chat message">🚩</button>` : ""}
+            ${canDeleteMsg ? `<button type="button" onclick="deleteGroupChatMessage(${m.id})" class="text-xs text-slate-600 hover:text-red-600 font-bold" title="Delete chat message">🗑️</button>` : ""}
           </div>
         </div>
         <p class="text-base text-slate-800 font-normal whitespace-pre-line leading-relaxed break-words">${formattedMsg}</p>
@@ -5653,6 +5885,42 @@ async function loadUserProfile(targetId) {
     const bioEl = document.getElementById("prof-bio");
     if (bioEl) bioEl.textContent = u.bio ? `"${u.bio}"` : "No bio added yet.";
 
+    // Render Opt-In Verified Service Hours Profile Badge (and manage link for self)
+    const shBadgeEl = document.getElementById("prof-service-hours-badge");
+    if (shBadgeEl) {
+      const shSum = data.service_hours_summary || {};
+      const isSelfProf = Boolean(currentUser && currentUser.id === u.id);
+      const verifiedHrs = Number(shSum.verified_hours || 0);
+      const showPublicBadge = Boolean(shSum.show_badge);
+      if (verifiedHrs > 0 && (showPublicBadge || isSelfProf)) {
+        shBadgeEl.classList.remove("hidden");
+        const hrsText = formatHoursNumber(verifiedHrs);
+        const hiddenNote = (isSelfProf && !showPublicBadge)
+          ? `<span class="text-xs font-semibold text-stone-500">(Hidden on public profile)</span>`
+          : "";
+        const manageLink = isSelfProf
+          ? `<a href="/#/service-hours" class="sh-action-btn px-3 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold transition inline-flex items-center gap-1"><span>⏱️</span><span>Manage Service Hours →</span></a>`
+          : "";
+        shBadgeEl.innerHTML = `
+          <span class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs sm:text-sm font-black shadow-2xs">
+            <span>🏅</span><span>${escapeHtml(hrsText)} Verified Service ${verifiedHrs === 1 ? "Hour" : "Hours"}</span>
+          </span>
+          ${hiddenNote}
+          ${manageLink}
+        `;
+      } else if (isSelfProf) {
+        shBadgeEl.classList.remove("hidden");
+        shBadgeEl.innerHTML = `
+          <a href="/#/service-hours" class="sh-action-btn inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold transition">
+            <span>⏱️</span><span>Log &amp; Verify Service Hours →</span>
+          </a>
+        `;
+      } else {
+        shBadgeEl.classList.add("hidden");
+        shBadgeEl.innerHTML = "";
+      }
+    }
+
     const editBox = document.getElementById("prof-edit-btn-box");
     const actionsBox = document.getElementById("prof-actions");
     if (editBox) {
@@ -6260,15 +6528,27 @@ async function handleSupportSubmit(e) {
   e.preventDefault();
   const subject = document.getElementById("supp-subject").value.trim();
   const message = document.getElementById("supp-message").value.trim();
+  const website = document.getElementById("supp-website") ? document.getElementById("supp-website").value.trim() : "";
+  const payload = { subject, message, website };
+  if (!currentUser) {
+    payload.sender_name = document.getElementById("supp-name") ? document.getElementById("supp-name").value.trim() : "";
+    payload.sender_email = document.getElementById("supp-email") ? document.getElementById("supp-email").value.trim() : "";
+    if (!payload.sender_email) {
+      showToast("❌ Please enter your email address so we can reply to you.");
+      return;
+    }
+  }
 
   try {
     const data = await apiFetch("/support", {
       method: "POST",
-      body: JSON.stringify({ subject, message })
+      body: JSON.stringify(payload)
     });
     closeModal("modal-support");
     document.getElementById("supp-subject").value = "";
     document.getElementById("supp-message").value = "";
+    if (document.getElementById("supp-name")) document.getElementById("supp-name").value = "";
+    if (document.getElementById("supp-email")) document.getElementById("supp-email").value = "";
     showToast("✅ " + data.message);
     if (currentUser && currentUser.is_site_admin) {
       setTimeout(() => {
@@ -7182,23 +7462,37 @@ window.openAttachment = openAttachment;
 
 function toggleMobileMenu() {
   const menu = document.getElementById("mobile-menu");
-  if (menu) menu.classList.toggle("hidden");
+  const btn = document.getElementById("mobile-menu-btn");
+  if (menu) {
+    const willOpen = menu.classList.contains("hidden");
+    menu.classList.toggle("hidden");
+    if (btn) btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  }
 }
 
 function closeMobileMenu() {
   const menu = document.getElementById("mobile-menu");
+  const btn = document.getElementById("mobile-menu-btn");
   if (menu) menu.classList.add("hidden");
+  if (btn) btn.setAttribute("aria-expanded", "false");
 }
 
 function toggleProfileDropdown(e) {
   if (e && e.stopPropagation) e.stopPropagation();
   const dropdown = document.getElementById("profile-dropdown-menu");
-  if (dropdown) dropdown.classList.toggle("hidden");
+  const btn = document.getElementById("profile-menu-btn");
+  if (dropdown) {
+    const willOpen = dropdown.classList.contains("hidden");
+    dropdown.classList.toggle("hidden");
+    if (btn) btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  }
 }
 
 function closeProfileDropdown() {
   const dropdown = document.getElementById("profile-dropdown-menu");
+  const btn = document.getElementById("profile-menu-btn");
   if (dropdown) dropdown.classList.add("hidden");
+  if (btn) btn.setAttribute("aria-expanded", "false");
 }
 
 window.presetLogin = presetLogin;
@@ -9100,7 +9394,9 @@ async function loadVolunteersDirectory() {
         : "List Yourself as a Volunteer";
     }
     if (countBadge) {
-      countBadge.textContent = `${list.length} ${list.length === 1 ? "Volunteer" : "Volunteers"} Ready to Help`;
+      countBadge.textContent = list.length > 0
+        ? `${list.length} ${list.length === 1 ? "Volunteer" : "Volunteers"} Ready to Help`
+        : "Be the first volunteer to offer help";
     }
 
     renderVolunteersGrid(list);
@@ -9121,13 +9417,25 @@ function renderVolunteersGrid(list) {
   const grid = document.getElementById("volunteers-grid");
   if (!grid) return;
   if (!list || list.length === 0) {
-    grid.innerHTML = `
+    const searchVal = (document.getElementById("volunteer-search-input") && document.getElementById("volunteer-search-input").value.trim()) || "";
+    const spaceVal = (document.getElementById("volunteer-space-select") && document.getElementById("volunteer-space-select").value) || "";
+    const hasActiveFilter = Boolean(searchVal || spaceVal || volunteerCategoryFilter || (volunteerModeFilter && volunteerModeFilter !== "all"));
+    grid.innerHTML = hasActiveFilter ? `
       <div class="col-span-full gd-surface-card p-10 text-center space-y-3">
         <div class="text-4xl">🤝</div>
-        <h3 class="text-xl font-black text-stone-900">No Matching Volunteers Yet</h3>
-        <p class="text-sm text-stone-600 font-medium max-w-md mx-auto">Try clearing a filter or be the first neighbor to offer help in this area.</p>
+        <h2 class="text-xl font-black text-stone-900">No Matching Volunteers Yet</h2>
+        <p class="text-sm text-stone-600 font-medium max-w-md mx-auto">Try clearing a filter or be the first to offer help in this area.</p>
         <div class="flex flex-wrap justify-center gap-2.5 pt-2">
           <button type="button" onclick="resetVolunteerFilters()" class="px-4 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-sm transition">Reset Filters</button>
+          <button type="button" onclick="openVolunteerProfileModal()" class="px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm transition">List Yourself as a Volunteer</button>
+        </div>
+      </div>
+    ` : `
+      <div class="col-span-full gd-surface-card p-10 text-center space-y-3">
+        <div class="text-4xl">🤝</div>
+        <h2 class="text-xl font-black text-stone-900">No Volunteers Listed Yet</h2>
+        <p class="text-sm text-stone-600 font-medium max-w-md mx-auto">Be the first community member to list ways you can lend a hand — tutoring, tech help, errands, or mentoring.</p>
+        <div class="flex flex-wrap justify-center gap-2.5 pt-2">
           <button type="button" onclick="openVolunteerProfileModal()" class="px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm transition">List Yourself as a Volunteer</button>
         </div>
       </div>
@@ -9170,7 +9478,7 @@ function renderVolunteersGrid(list) {
           </div>
 
           <div class="space-y-1.5">
-            <h3 class="font-extrabold text-base text-stone-900 leading-snug">${escapeHtml(v.headline || "Available to Help")}</h3>
+            <h2 class="font-extrabold text-base text-stone-900 leading-snug">${escapeHtml(v.headline || "Available to Help")}</h2>
             <p class="text-sm text-stone-600 leading-relaxed">${escapeHtml(v.skills_summary || "")}</p>
           </div>
 
@@ -9817,6 +10125,791 @@ async function loadAnalyticsDashboard() {
   }
 }
 window.loadAnalyticsDashboard = loadAnalyticsDashboard;
+
+/* ================= COMMUNITY SERVICE HOURS LOGGING & VERIFICATION ================= */
+
+function formatHoursNumber(val) {
+  const num = Number(val || 0);
+  if (!isFinite(num)) return "0";
+  const rounded = Math.round(num * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded).replace(/(\.\d*?[1-9])0+$/, "$1");
+}
+window.formatHoursNumber = formatHoursNumber;
+
+function getTodayIsoDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function getServiceHourStatusBadgeHtml(status) {
+  if (status === "VERIFIED") {
+    return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-100 text-emerald-900 border border-emerald-300">✅ Space-Verified</span>`;
+  }
+  if (status === "PENDING") {
+    return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-amber-100 text-amber-950 border border-amber-300">⏳ Pending Review</span>`;
+  }
+  if (status === "DECLINED") {
+    return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-rose-100 text-rose-900 border border-rose-300">↩️ Needs Update</span>`;
+  }
+  return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-indigo-50 text-indigo-900 border border-indigo-200">📝 Self-Logged</span>`;
+}
+
+async function loadMyServiceHours() {
+  const listEl = document.getElementById("service-hours-list");
+  if (!listEl) return;
+  if (!currentUser) {
+    listEl.innerHTML = `<p class="text-center text-stone-600 font-bold py-8">Please log in to track your community service hours.</p>`;
+    return;
+  }
+  listEl.innerHTML = `<p class="text-center text-stone-600 font-bold py-8">Loading your service hours...</p>`;
+  try {
+    const data = await apiFetch("/service-hours/me");
+    serviceHoursCache = data.entries || [];
+    serviceHoursMeta = data;
+    const summary = data.summary || {};
+
+    const setEl = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(val);
+    };
+    setEl("sh-print-student-name", currentUser.username || "Member");
+    setEl("sh-print-date", new Date().toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }));
+    setEl("sh-stat-verified", formatHoursNumber(summary.verified_hours || 0));
+    setEl("sh-stat-verified-count", `${Number(summary.verified_count || 0)} verified ${Number(summary.verified_count || 0) === 1 ? "entry" : "entries"}`);
+    setEl("sh-stat-pending", formatHoursNumber(summary.pending_hours || 0));
+    setEl("sh-stat-self", formatHoursNumber(summary.self_logged_hours || 0));
+    setEl("sh-stat-spaces", (summary.space_breakdown || []).length);
+
+    const badgeToggle = document.getElementById("sh-show-badge-toggle");
+    if (badgeToggle) {
+      badgeToggle.checked = Boolean(data.show_verified_hours_badge);
+    }
+
+    // Verified Space breakdown strip
+    const bdEl = document.getElementById("sh-space-breakdown");
+    const breakdown = summary.space_breakdown || [];
+    if (bdEl) {
+      if (breakdown.length > 0) {
+        bdEl.classList.remove("hidden");
+        bdEl.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-black uppercase tracking-wider text-teal-900">🏛️ Space-Verified Hours by Organization</h2>
+            <span class="text-xs font-bold text-stone-600">${formatHoursNumber(summary.verified_hours || 0)} total verified hrs</span>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            ${breakdown.map(b => `
+              <span class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-bold text-emerald-950">
+                <span>${escapeHtml(b.space_name)}</span>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-700 text-white font-black text-xs">${formatHoursNumber(b.hours)}h</span>
+              </span>
+            `).join("")}
+          </div>
+        `;
+      } else {
+        bdEl.classList.add("hidden");
+        bdEl.innerHTML = "";
+      }
+    }
+
+    // Space Admin Pending Approvals strip
+    const adminBanner = document.getElementById("sh-admin-spaces-banner");
+    const adminSpaces = data.admin_spaces || [];
+    const totalPending = adminSpaces.reduce((acc, sp) => acc + Number(sp.pending_count || 0), 0);
+    if (adminBanner) {
+      if (adminSpaces.length > 0 && totalPending > 0) {
+        adminBanner.classList.remove("hidden");
+        const pendingSpaces = adminSpaces.filter(sp => Number(sp.pending_count || 0) > 0);
+        adminBanner.innerHTML = `
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-black text-stone-900">🛡️ Space Admin Queue: ${totalPending} Pending ${totalPending === 1 ? "Submission" : "Submissions"}</h2>
+              <p class="text-xs font-medium text-stone-600">Members are waiting for you to verify their volunteer service hours in Spaces you administer.</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              ${pendingSpaces.map(sp => `
+                <a href="/#/group/${Number(sp.id)}?tab=hours" class="sh-action-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-extrabold text-xs shadow-xs transition">
+                  <span>${escapeHtml(sp.name)}</span>
+                  <span class="px-1.5 py-0.5 rounded-full bg-white/25 font-black">${Number(sp.pending_count)}</span>
+                </a>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      } else {
+        adminBanner.classList.add("hidden");
+        adminBanner.innerHTML = "";
+      }
+    }
+
+    renderServiceHoursShareBox();
+    renderServiceHoursList();
+  } catch (err) {
+    listEl.innerHTML = `<div class="p-6 rounded-2xl bg-red-50 border border-red-200 text-center text-red-800 font-bold">❌ ${escapeHtml(err.message || "Failed to load service hours.")}</div>`;
+  }
+}
+window.loadMyServiceHours = loadMyServiceHours;
+
+function renderServiceHoursShareBox() {
+  const box = document.getElementById("sh-share-link-box");
+  if (!box) return;
+  const shareUrl = serviceHoursMeta.share_url || "";
+  if (!shareUrl) {
+    box.innerHTML = `
+      <div class="flex flex-wrap items-center gap-2.5 pt-1">
+        <button id="btn-generate-sh-share-link" type="button" onclick="generateServiceHoursShareLink(false)" class="sh-action-btn px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs sm:text-sm shadow-xs transition inline-flex items-center gap-1.5">
+          <span>🔗</span><span>Generate Counselor Verification Link</span>
+        </button>
+      </div>
+    `;
+    return;
+  }
+  box.innerHTML = `
+    <div class="flex flex-col sm:flex-row gap-2">
+      <input type="text" id="sh-share-url-input" readonly value="${escapeHtml(shareUrl)}" aria-label="Shareable counselor verification link" class="flex-1 px-3 py-2 rounded-xl border border-stone-300 bg-stone-50 font-mono text-xs text-stone-800 select-all">
+      <button type="button" onclick="copyServiceHoursShareLink()" class="sh-action-btn px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs transition shrink-0">📋 Copy</button>
+      <a href="${escapeHtml(shareUrl)}" target="_blank" rel="noopener noreferrer" class="sh-action-btn px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-extrabold text-xs transition inline-flex items-center justify-center shrink-0">👁️ Preview ↗</a>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <button type="button" onclick="generateServiceHoursShareLink(true)" class="sh-action-btn px-3 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold transition">↻ Rotate Link</button>
+      <button type="button" onclick="revokeServiceHoursShareLink()" class="sh-action-btn px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold transition">🗑️ Revoke Link</button>
+    </div>
+  `;
+}
+
+function setServiceHoursFilter(status) {
+  serviceHoursStatusFilter = status || "all";
+  document.querySelectorAll(".sh-filter-pill").forEach(btn => {
+    const isActive = btn.dataset.shFilter === serviceHoursStatusFilter;
+    btn.className = isActive
+      ? "sh-filter-pill px-3 py-1.5 rounded-full text-xs font-extrabold bg-stone-900 text-white transition"
+      : "sh-filter-pill px-3 py-1.5 rounded-full text-xs font-bold bg-stone-100 hover:bg-stone-200 text-stone-700 transition";
+  });
+  renderServiceHoursList();
+}
+window.setServiceHoursFilter = setServiceHoursFilter;
+
+function renderServiceHoursList() {
+  const container = document.getElementById("service-hours-list");
+  if (!container) return;
+  const rows = serviceHoursStatusFilter === "all"
+    ? serviceHoursCache
+    : serviceHoursCache.filter(e => e.status === serviceHoursStatusFilter);
+
+  if (rows.length === 0) {
+    const emptyMsg = serviceHoursCache.length === 0
+      ? "You haven't logged any community service hours yet. Log your first shift to start building a verified transcript!"
+      : "No service hours entries match this status filter.";
+    container.innerHTML = `
+      <div class="text-center py-10 px-4 space-y-3 bg-stone-50 rounded-2xl border border-stone-200/80">
+        <div class="text-4xl" aria-hidden="true">⏱️</div>
+        <p class="font-extrabold text-stone-800 text-base">${escapeHtml(emptyMsg)}</p>
+        ${serviceHoursCache.length === 0 ? `
+          <button type="button" onclick="openLogServiceHoursModal()" class="no-print px-5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-sm transition touch-target">+ Log Your First Service Hours</button>
+        ` : `
+          <button type="button" onclick="setServiceHoursFilter('all')" class="no-print sh-action-btn px-4 py-2 rounded-full bg-stone-800 text-white font-bold text-xs">Show All Entries</button>
+        `}
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = rows.map(e => {
+    const isVerified = e.status === "VERIFIED";
+    const isDeclined = e.status === "DECLINED";
+    const spaceBadge = e.group_id
+      ? `<a href="/#/group/${Number(e.group_id)}" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-50 text-teal-900 border border-teal-200 hover:bg-teal-100 transition">👥 ${escapeHtml(e.space_name || "Community Space")}</a>`
+      : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-stone-100 text-stone-700 border border-stone-200">🌱 Independent Service</span>`;
+
+    const reviewerBox = (e.verifier_username || e.verifier_note) ? `
+      <div class="mt-2 p-3 rounded-xl ${isDeclined ? "bg-rose-50 border border-rose-200 text-rose-950" : "bg-emerald-50/70 border border-emerald-200 text-emerald-950"} text-xs space-y-0.5">
+        <div class="font-extrabold">
+          ${isVerified ? "✅ Verified" : "↩️ Reviewed"} by @${escapeHtml(e.verifier_username || "Space Admin")}${e.verified_at ? ` • ${renderFormattedTimeTag(e.verified_at)}` : ""}
+        </div>
+        ${e.verifier_note ? `<p class="font-medium leading-relaxed">“${escapeHtml(e.verifier_note)}”</p>` : ""}
+      </div>
+    ` : "";
+
+    const actionsHtml = isVerified
+      ? `<span class="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold" title="Verified hours are locked to preserve transcript integrity">🔒 Verified &amp; Locked</span>`
+      : `
+        <div class="no-print flex items-center gap-1.5">
+          <button type="button" onclick="openLogServiceHoursModal({ entryId: ${Number(e.id)} })" class="sh-action-btn px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-indigo-50 text-stone-800 hover:text-indigo-800 border border-stone-200 font-bold text-xs transition">${isDeclined ? "✏️ Edit & Resubmit" : "✏️ Edit"}</button>
+          <button type="button" onclick="deleteServiceHoursEntry(${Number(e.id)})" class="sh-action-btn px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-rose-50 text-stone-700 hover:text-rose-800 border border-stone-200 font-bold text-xs transition">🗑️ Delete</button>
+        </div>
+      `;
+
+    return `
+      <article class="sh-entry-card p-4 sm:p-5 rounded-2xl border ${isVerified ? "border-emerald-200/90 bg-white" : (isDeclined ? "border-rose-200 bg-rose-50/20" : "border-stone-200 bg-white")} shadow-2xs flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+        <div class="space-y-1.5 flex-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            ${getServiceHourStatusBadgeHtml(e.status)}
+            ${spaceBadge}
+            ${e.category ? `<span class="text-xs font-bold text-stone-600">🏷️ ${escapeHtml(e.category)}</span>` : ""}
+          </div>
+          <h3 class="text-base sm:text-lg font-black text-stone-900 break-words">${escapeHtml(e.activity_title || "Community Service")}</h3>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-stone-600">
+            <span>📅 ${escapeHtml(e.service_date || "")}</span>
+            <span class="px-2 py-0.5 rounded-md bg-stone-100 text-stone-900 font-black">⏱️ ${formatHoursNumber(e.hours)} ${Number(e.hours) === 1 ? "hour" : "hours"}</span>
+            ${e.event_item_id ? `<a href="/#/post/${Number(e.event_item_id)}" class="text-indigo-700 hover:underline">🔗 Linked Event</a>` : ""}
+          </div>
+          ${e.description ? `<p class="text-sm text-stone-700 font-medium leading-relaxed pt-0.5 break-words">${escapeHtml(e.description)}</p>` : ""}
+          ${reviewerBox}
+        </div>
+        <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+          <div class="text-right">
+            <div class="text-2xl font-black ${isVerified ? "text-emerald-800" : "text-stone-900"}">${formatHoursNumber(e.hours)}<span class="text-xs font-bold text-stone-500 ml-0.5">hrs</span></div>
+          </div>
+          ${actionsHtml}
+        </div>
+      </article>
+    `;
+  }).join("");
+}
+
+function updateServiceHoursVerificationHint() {
+  const sel = document.getElementById("sh-space-select");
+  const hint = document.getElementById("sh-verification-mode-hint");
+  if (!sel || !hint) return;
+  if (sel.value) {
+    const label = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].textContent : "the selected Space";
+    hint.className = "p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs font-semibold text-teal-950 leading-relaxed";
+    hint.innerHTML = `✅ Will be submitted as <strong>Pending Review</strong> — Space Admins of <strong>${escapeHtml(label)}</strong> will receive an <strong>email &amp; in-app notification</strong> to verify your hours.`;
+  } else {
+    hint.className = "p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs font-semibold text-stone-700 leading-relaxed";
+    hint.innerHTML = `📝 Will be saved as <strong>Self-Logged</strong> (independent service — clearly distinguished from Space-verified hours on your transcript).`;
+  }
+}
+window.updateServiceHoursVerificationHint = updateServiceHoursVerificationHint;
+
+async function openLogServiceHoursModal(opts = {}) {
+  if (!currentUser) {
+    showToast("Please log in to log community service hours.");
+    openModal("modal-login");
+    return;
+  }
+
+  // Ensure Space list is populated
+  let groups = allGroupsCache || [];
+  if (!groups.length) {
+    try {
+      const gData = await apiFetch("/groups");
+      groups = gData.groups || [];
+      allGroupsCache = groups;
+    } catch (_) {
+      groups = [];
+    }
+  }
+
+  const sel = document.getElementById("sh-space-select");
+  if (sel) {
+    const joined = groups.filter(g => g.is_joined);
+    const others = groups.filter(g => !g.is_joined);
+    let html = `<option value="">Independent (Self-Logged — no Space verification)</option>`;
+    if (joined.length > 0) {
+      html += `<optgroup label="My Joined Spaces">` + joined.map(g => `<option value="${Number(g.id)}">${escapeHtml(g.name)}</option>`).join("") + `</optgroup>`;
+    }
+    if (others.length > 0) {
+      html += `<optgroup label="Other Community Spaces">` + others.map(g => `<option value="${Number(g.id)}">${escapeHtml(g.name)}</option>`).join("") + `</optgroup>`;
+    }
+    sel.innerHTML = html;
+  }
+
+  const todayIso = getTodayIsoDate();
+  const dateEl = document.getElementById("sh-date");
+  if (dateEl) dateEl.max = todayIso;
+
+  const entryIdEl = document.getElementById("sh-entry-id");
+  const evIdEl = document.getElementById("sh-event-item-id");
+  const titleEl = document.getElementById("sh-activity-title");
+  const hoursEl = document.getElementById("sh-hours");
+  const catEl = document.getElementById("sh-category");
+  const descEl = document.getElementById("sh-description");
+  const modalTitle = document.getElementById("sh-modal-title");
+  const submitBtn = document.getElementById("btn-submit-service-hours");
+
+  const existing = opts.entryId ? serviceHoursCache.find(x => Number(x.id) === Number(opts.entryId)) : null;
+  if (existing) {
+    if (entryIdEl) entryIdEl.value = String(existing.id);
+    if (evIdEl) evIdEl.value = existing.event_item_id ? String(existing.event_item_id) : "";
+    if (sel) sel.value = existing.group_id ? String(existing.group_id) : "";
+    if (titleEl) titleEl.value = existing.activity_title || "";
+    if (dateEl) dateEl.value = existing.service_date || todayIso;
+    if (hoursEl) hoursEl.value = String(existing.hours || 1);
+    if (catEl) catEl.value = existing.category || "Community Support";
+    if (descEl) descEl.value = existing.description || "";
+    if (modalTitle) modalTitle.textContent = existing.status === "DECLINED" ? "✏️ Edit & Resubmit Service Hours" : "✏️ Edit Service Hours";
+    if (submitBtn) submitBtn.textContent = existing.status === "DECLINED" ? "Save & Resubmit for Review ↗" : "Save Changes ↗";
+  } else {
+    if (entryIdEl) entryIdEl.value = "";
+    if (evIdEl) evIdEl.value = opts.eventItemId ? String(opts.eventItemId) : "";
+    if (sel) sel.value = opts.groupId ? String(opts.groupId) : "";
+    if (titleEl) titleEl.value = opts.activityTitle || "";
+    const prefDate = (opts.serviceDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.serviceDate) && opts.serviceDate <= todayIso)
+      ? opts.serviceDate
+      : todayIso;
+    if (dateEl) dateEl.value = prefDate;
+    if (hoursEl) hoursEl.value = opts.hours ? String(opts.hours) : "2";
+    if (catEl) catEl.value = opts.category || "Community Support";
+    if (descEl) descEl.value = opts.description || "";
+    if (modalTitle) modalTitle.textContent = "⏱️ Log Service Hours";
+    if (submitBtn) submitBtn.textContent = "Save Service Hours ↗";
+  }
+
+  updateServiceHoursVerificationHint();
+  const dlg = document.getElementById("modal-service-hours");
+  if (dlg) dlg.showModal();
+}
+window.openLogServiceHoursModal = openLogServiceHoursModal;
+
+function openLogServiceHoursFromEventBtn(btn) {
+  if (!btn) return;
+  openLogServiceHoursModal({
+    eventItemId: btn.dataset.evId || "",
+    groupId: btn.dataset.evGid || "",
+    activityTitle: btn.dataset.evTitle || "",
+    serviceDate: btn.dataset.evDate || ""
+  });
+}
+window.openLogServiceHoursFromEventBtn = openLogServiceHoursFromEventBtn;
+
+async function handleServiceHoursSubmit(e) {
+  e.preventDefault();
+  const entryId = (document.getElementById("sh-entry-id") || {}).value || "";
+  const eventItemId = (document.getElementById("sh-event-item-id") || {}).value || "";
+  const groupId = (document.getElementById("sh-space-select") || {}).value || "";
+  const activityTitle = ((document.getElementById("sh-activity-title") || {}).value || "").trim();
+  const serviceDate = ((document.getElementById("sh-date") || {}).value || "").trim();
+  const hours = parseFloat((document.getElementById("sh-hours") || {}).value || "0");
+  const category = (document.getElementById("sh-category") || {}).value || "Community Support";
+  const description = ((document.getElementById("sh-description") || {}).value || "").trim();
+
+  if (!activityTitle || !serviceDate || !isFinite(hours) || hours < 0.25 || hours > 24) {
+    showToast("❌ Please enter an activity title, valid date, and hours between 0.25 and 24.");
+    return;
+  }
+
+  const submitBtn = document.getElementById("btn-submit-service-hours");
+  if (submitBtn) submitBtn.disabled = true;
+  try {
+    const payload = {
+      group_id: groupId ? Number(groupId) : null,
+      event_item_id: eventItemId ? Number(eventItemId) : null,
+      activity_title: activityTitle,
+      service_date: serviceDate,
+      hours: hours,
+      category: category,
+      description: description
+    };
+    const res = entryId
+      ? await apiFetch(`/service-hours/${Number(entryId)}`, { method: "PUT", body: JSON.stringify(payload) })
+      : await apiFetch("/service-hours", { method: "POST", body: JSON.stringify(payload) });
+    closeModal("modal-service-hours");
+    const statusCreated = res && res.entry ? res.entry.status : "";
+    const notifiedAdmins = Number((res && res.notified_admins_count) || 0);
+    if (statusCreated === "PENDING") {
+      showToast(notifiedAdmins > 0
+        ? `✅ Service hours submitted! Emailed ${notifiedAdmins} Space ${notifiedAdmins === 1 ? "Admin" : "Admins"} to verify your hours.`
+        : "✅ Service hours submitted! Space Admins have been notified to verify them.");
+    } else {
+      showToast("✅ Service hours saved to your log!");
+    }
+    if (window.location.hash.startsWith("#/service-hours")) {
+      await loadMyServiceHours();
+    } else if (window.location.hash.startsWith("#/group/") && activeGroupId) {
+      await loadGroupDetail(activeGroupId);
+    }
+  } catch (err) {
+    showToast("❌ " + err.message);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+window.handleServiceHoursSubmit = handleServiceHoursSubmit;
+
+async function deleteServiceHoursEntry(entryId) {
+  if (!confirm("Delete this service hours entry? This cannot be undone.")) return;
+  try {
+    await apiFetch(`/service-hours/${Number(entryId)}`, { method: "DELETE" });
+    showToast("🗑️ Service hours entry deleted.");
+    await loadMyServiceHours();
+  } catch (err) {
+    showToast("❌ " + err.message);
+  }
+}
+window.deleteServiceHoursEntry = deleteServiceHoursEntry;
+
+async function toggleServiceHoursBadgePref(checked) {
+  try {
+    await apiFetch("/service-hours/preferences", {
+      method: "PUT",
+      body: JSON.stringify({ show_verified_hours_badge: Boolean(checked) })
+    });
+    serviceHoursMeta.show_verified_hours_badge = Boolean(checked);
+    showToast(checked ? "🏅 Verified Service Hours badge is now shown on your public profile." : "🔒 Verified Service Hours badge hidden from your public profile.");
+  } catch (err) {
+    showToast("❌ " + err.message);
+  }
+}
+window.toggleServiceHoursBadgePref = toggleServiceHoursBadgePref;
+
+async function generateServiceHoursShareLink(isRotate = false) {
+  if (isRotate && !confirm("Rotate your counselor verification link? Any previous link you shared will stop working immediately.")) {
+    return;
+  }
+  try {
+    const data = await apiFetch("/service-hours/share-token", { method: "POST", body: "{}" });
+    serviceHoursMeta.share_token = data.share_token || "";
+    serviceHoursMeta.share_url = data.share_url || "";
+    renderServiceHoursShareBox();
+    showToast(isRotate ? "↻ New counselor verification link generated (previous link revoked)." : "🔗 Shareable counselor verification link created!");
+  } catch (err) {
+    showToast("❌ " + err.message);
+  }
+}
+window.generateServiceHoursShareLink = generateServiceHoursShareLink;
+
+async function revokeServiceHoursShareLink() {
+  if (!confirm("Revoke your counselor verification link? Anyone visiting the current URL will no longer see your transcript.")) {
+    return;
+  }
+  try {
+    await apiFetch("/service-hours/share-token", { method: "DELETE" });
+    serviceHoursMeta.share_token = "";
+    serviceHoursMeta.share_url = "";
+    renderServiceHoursShareBox();
+    showToast("🔒 Counselor verification link revoked.");
+  } catch (err) {
+    showToast("❌ " + err.message);
+  }
+}
+window.revokeServiceHoursShareLink = revokeServiceHoursShareLink;
+
+async function copyServiceHoursShareLink() {
+  const url = serviceHoursMeta.share_url || ((document.getElementById("sh-share-url-input") || {}).value || "");
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast("📋 Counselor verification link copied to clipboard!");
+  } catch (_) {
+    const inp = document.getElementById("sh-share-url-input");
+    if (inp) {
+      inp.focus();
+      inp.select();
+    }
+    showToast("📋 Link selected — press Ctrl+C / Cmd+C to copy.");
+  }
+}
+window.copyServiceHoursShareLink = copyServiceHoursShareLink;
+
+async function exportServiceHoursCsv() {
+  try {
+    const res = await fetch(`${API_BASE}/service-hours/export`, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { "X-Requested-With": "GoodDeedsSPA" }
+    });
+    if (!res.ok) throw new Error("Failed to export CSV.");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gooddeeds-service-hours-${(currentUser && currentUser.username) || "log"}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("📥 Service hours CSV downloaded!");
+  } catch (err) {
+    showToast("❌ " + err.message);
+  }
+}
+window.exportServiceHoursCsv = exportServiceHoursCsv;
+
+function printServiceHoursTranscript() {
+  const dtEl = document.getElementById("sh-print-date");
+  if (dtEl) dtEl.textContent = new Date().toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  window.print();
+}
+window.printServiceHoursTranscript = printServiceHoursTranscript;
+
+/* ---- Space Admin Verification Queue ---- */
+
+async function loadGroupServiceHours(gid) {
+  const listEl = document.getElementById("group-service-hours-list");
+  const statsEl = document.getElementById("group-service-hours-stats");
+  if (!listEl || !gid) return;
+  listEl.innerHTML = `<p class="text-center text-stone-600 font-bold py-8">Loading Space service hours...</p>`;
+  try {
+    const data = await apiFetch(`/groups/${Number(gid)}/service-hours`);
+    activeGroupServiceHours = data.entries || [];
+    const pendingCnt = Number(data.pending_count || 0);
+    const verifiedHrs = Number(data.verified_total_hours || 0);
+
+    const badgeEl = document.getElementById("gtab-hours-badge");
+    if (badgeEl) {
+      badgeEl.textContent = String(pendingCnt);
+      badgeEl.classList.toggle("hidden", pendingCnt <= 0);
+    }
+
+    if (statsEl) {
+      statsEl.innerHTML = `
+        <div class="px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-center">
+          <div class="text-[11px] font-extrabold uppercase text-amber-800">Pending</div>
+          <div class="text-xl font-black text-amber-950">${pendingCnt}</div>
+        </div>
+        <div class="px-4 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-center">
+          <div class="text-[11px] font-extrabold uppercase text-emerald-800">Verified Total</div>
+          <div class="text-xl font-black text-emerald-950">${formatHoursNumber(verifiedHrs)}h</div>
+        </div>
+      `;
+    }
+
+    if (activeGroupServiceHours.length === 0) {
+      listEl.innerHTML = `
+        <div class="gd-surface-card p-10 text-center space-y-2">
+          <div class="text-4xl" aria-hidden="true">✅</div>
+          <h3 class="text-xl font-black text-stone-900">No service hours submitted yet</h3>
+          <p class="text-sm text-stone-600 font-medium max-w-md mx-auto">When members log volunteer hours associated with this Space, their requests will appear here for one-click verification.</p>
+        </div>
+      `;
+      return;
+    }
+
+    listEl.innerHTML = activeGroupServiceHours.map(e => {
+      const isPending = e.status === "PENDING";
+      const isSelfEntry = Boolean(currentUser && Number(e.user_id) === Number(currentUser.id));
+      const reviewControls = isPending
+        ? (isSelfEntry
+            ? `<div class="px-3.5 py-2 rounded-xl bg-stone-100 border border-stone-200 text-xs font-bold text-stone-700">🔒 Your own entry — ask another Space Admin to verify</div>`
+            : `
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="openReviewServiceHoursModal(${Number(e.id)}, 'verify')" class="sh-action-btn px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs sm:text-sm shadow-xs transition">✅ Verify Hours</button>
+                <button type="button" onclick="openReviewServiceHoursModal(${Number(e.id)}, 'decline')" class="sh-action-btn px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 font-bold text-xs sm:text-sm transition">↩️ Request Updates</button>
+              </div>
+            `)
+        : `
+          <div class="text-xs font-bold text-stone-600 text-right">
+            ${e.verifier_username ? `Reviewed by @${escapeHtml(e.verifier_username)}` : ""}
+            ${e.verified_at ? `<div>${renderFormattedTimeTag(e.verified_at)}</div>` : ""}
+          </div>
+        `;
+
+      return `
+        <article class="gd-surface-card p-5 border ${isPending ? "border-amber-300 bg-amber-50/20" : "border-stone-200"} flex flex-col md:flex-row md:items-start justify-between gap-4">
+          <div class="flex items-start gap-3.5 flex-1 min-w-0">
+            <a href="/#/user/${Number(e.user_id)}" class="shrink-0">
+              <img src="${escapeHtml(sanitizeSafeHttpUrl(e.student_avatar))}" alt="${escapeHtml(e.student_username || "Member")}" class="w-11 h-11 rounded-full object-cover border-2 border-teal-600">
+            </a>
+            <div class="space-y-1.5 flex-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                ${getServiceHourStatusBadgeHtml(e.status)}
+                <a href="/#/user/${Number(e.user_id)}" class="font-black text-sm text-stone-900 hover:text-teal-700 hover:underline">@${escapeHtml(e.student_username || "Member")}</a>
+                <span class="px-2 py-0.5 rounded-md bg-stone-900 text-white text-xs font-black">${formatHoursNumber(e.hours)} hrs</span>
+                <span class="text-xs font-bold text-stone-600">📅 ${escapeHtml(e.service_date || "")}</span>
+              </div>
+              <h3 class="text-base sm:text-lg font-black text-stone-900 break-words">${escapeHtml(e.activity_title || "")}</h3>
+              ${e.category ? `<div class="text-xs font-bold text-stone-600">🏷️ ${escapeHtml(e.category)}</div>` : ""}
+              ${e.description ? `<p class="text-sm text-stone-700 font-medium leading-relaxed break-words">${escapeHtml(e.description)}</p>` : ""}
+              ${e.verifier_note ? `<p class="text-xs font-semibold text-stone-700 bg-stone-100 px-3 py-1.5 rounded-lg inline-block">💬 Note: “${escapeHtml(e.verifier_note)}”</p>` : ""}
+            </div>
+          </div>
+          <div class="shrink-0 flex md:flex-col items-center md:items-end justify-end gap-2">
+            ${reviewControls}
+          </div>
+        </article>
+      `;
+    }).join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="p-6 rounded-2xl bg-red-50 border border-red-200 text-center text-red-800 font-bold">❌ ${escapeHtml(err.message || "Could not load Space service hours.")}</div>`;
+  }
+}
+window.loadGroupServiceHours = loadGroupServiceHours;
+
+function openReviewServiceHoursModal(entryId, action) {
+  const entry = activeGroupServiceHours.find(x => Number(x.id) === Number(entryId));
+  if (!entry) return;
+  pendingReviewServiceHour = { entryId: Number(entryId), action: action === "decline" ? "decline" : "verify" };
+
+  const isVerify = pendingReviewServiceHour.action === "verify";
+  const headerEl = document.getElementById("sh-review-modal-header");
+  const titleEl = document.getElementById("sh-review-modal-title");
+  const subEl = document.getElementById("sh-review-modal-subtitle");
+  const summaryEl = document.getElementById("sh-review-entry-summary");
+  const noteEl = document.getElementById("sh-review-note");
+  const noteHint = document.getElementById("sh-review-note-hint");
+  const btnEl = document.getElementById("btn-confirm-review-service-hours");
+
+  if (headerEl) {
+    headerEl.className = isVerify
+      ? "bg-gradient-to-r from-emerald-700 to-teal-700 px-6 py-5 text-white flex justify-between items-center"
+      : "bg-gradient-to-r from-rose-700 to-amber-700 px-6 py-5 text-white flex justify-between items-center";
+  }
+  if (titleEl) titleEl.textContent = isVerify ? "✅ Verify Service Hours" : "↩️ Request Updates on Hours";
+  if (subEl) subEl.textContent = isVerify
+    ? "Verified hours will be locked and added to the member's official transcript."
+    : "Let the member know what needs clarification so they can edit and resubmit.";
+  if (summaryEl) {
+    summaryEl.innerHTML = `
+      <div class="font-black text-stone-900">@${escapeHtml(entry.student_username || "Member")} • ${formatHoursNumber(entry.hours)} hrs (${escapeHtml(entry.service_date || "")})</div>
+      <div class="font-bold text-stone-800">${escapeHtml(entry.activity_title || "")}</div>
+      ${entry.description ? `<p class="text-xs text-stone-600 pt-1">${escapeHtml(entry.description)}</p>` : ""}
+    `;
+  }
+  if (noteEl) {
+    noteEl.value = "";
+    noteEl.required = !isVerify;
+    noteEl.placeholder = isVerify
+      ? "e.g., Thank you for helping lead our Eastside youth workshop!"
+      : "e.g., Please confirm the session date or adjust hours to match the 2-hour shift.";
+  }
+  if (noteHint) {
+    noteHint.textContent = isVerify ? "(optional — shown on the verified transcript)" : "(required — helps the member fix and resubmit)";
+  }
+  if (btnEl) {
+    btnEl.textContent = isVerify ? "✅ Confirm Verification" : "↩️ Send Back for Updates";
+    btnEl.className = isVerify
+      ? "px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-sm shadow-md transition touch-target"
+      : "px-6 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-black text-sm shadow-md transition touch-target";
+  }
+
+  const dlg = document.getElementById("modal-review-service-hours");
+  if (dlg) dlg.showModal();
+}
+window.openReviewServiceHoursModal = openReviewServiceHoursModal;
+
+async function handleReviewServiceHoursSubmit(e) {
+  e.preventDefault();
+  if (!pendingReviewServiceHour) return;
+  const note = ((document.getElementById("sh-review-note") || {}).value || "").trim();
+  const btnEl = document.getElementById("btn-confirm-review-service-hours");
+  if (btnEl) btnEl.disabled = true;
+  try {
+    await apiFetch(`/service-hours/${pendingReviewServiceHour.entryId}/review`, {
+      method: "POST",
+      body: JSON.stringify({ action: pendingReviewServiceHour.action, note })
+    });
+    closeModal("modal-review-service-hours");
+    showToast(pendingReviewServiceHour.action === "verify"
+      ? "✅ Service hours verified! The member has been notified."
+      : "↩️ Sent back to member with your note.");
+    pendingReviewServiceHour = null;
+    if (activeGroupId) {
+      await loadGroupServiceHours(activeGroupId);
+    }
+  } catch (err) {
+    showToast("❌ " + err.message);
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+window.handleReviewServiceHoursSubmit = handleReviewServiceHoursSubmit;
+
+/* ---- Public Read-Only Counselor Verification Transcript ---- */
+
+async function loadPublicVerifyHours(token) {
+  const errBox = document.getElementById("verify-hours-error");
+  const errMsg = document.getElementById("verify-hours-error-msg");
+  const contentBox = document.getElementById("verify-hours-content");
+  const entriesBox = document.getElementById("vh-entries-container");
+  if (!contentBox || !errBox) return;
+
+  errBox.classList.add("hidden");
+  contentBox.classList.remove("hidden");
+  if (entriesBox) entriesBox.innerHTML = `<p class="text-center text-stone-600 font-bold py-8">Loading verified transcript...</p>`;
+
+  try {
+    const data = await apiFetch(`/service-hours/verify/${encodeURIComponent(token || "")}`);
+    const st = data.student || {};
+    const entries = data.entries || [];
+    const breakdown = data.space_breakdown || [];
+
+    setPageTitle(`${st.username || "Member"} — Verified Service Hours`);
+    const av = document.getElementById("vh-student-avatar");
+    if (av) {
+      if (st.avatar_url) {
+        av.src = sanitizeSafeHttpUrl(st.avatar_url);
+        av.classList.remove("hidden");
+      } else {
+        av.classList.add("hidden");
+      }
+    }
+    const setEl = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(val);
+    };
+    setEl("vh-student-username", st.username || "Member");
+    setEl("vh-verified-as-of", data.verified_as_of || "");
+    setEl("vh-total-hours", formatHoursNumber(data.verified_hours || 0));
+    setEl("vh-verified-count", `${Number(data.verified_count || 0)} verified ${Number(data.verified_count || 0) === 1 ? "activity" : "activities"}`);
+
+    const bdEl = document.getElementById("vh-space-breakdown");
+    if (bdEl) {
+      if (breakdown.length > 0) {
+        bdEl.innerHTML = `
+          <div class="text-xs font-extrabold uppercase tracking-wider text-stone-600">Verified Breakdown by Space / Organization</div>
+          <div class="flex flex-wrap gap-2">
+            ${breakdown.map(b => `
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-teal-50 border border-teal-200 text-xs font-bold text-teal-950">
+                <span>${escapeHtml(b.space_name)}</span>
+                <span class="px-1.5 py-0.5 rounded-full bg-teal-700 text-white font-black">${formatHoursNumber(b.hours)}h</span>
+              </span>
+            `).join("")}
+          </div>
+        `;
+      } else {
+        bdEl.innerHTML = "";
+      }
+    }
+
+    if (entriesBox) {
+      if (entries.length === 0) {
+        entriesBox.innerHTML = `<p class="text-center text-stone-600 font-semibold py-6 bg-stone-50 rounded-2xl border border-stone-200">No Space-verified service hours are currently recorded on this transcript.</p>`;
+      } else {
+        entriesBox.innerHTML = `
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="border-b-2 border-stone-200 text-xs uppercase tracking-wider text-stone-600">
+                <th class="py-2.5 pr-3 font-extrabold">Date</th>
+                <th class="py-2.5 px-3 font-extrabold">Organization / Space</th>
+                <th class="py-2.5 px-3 font-extrabold">Activity &amp; Notes</th>
+                <th class="py-2.5 px-3 font-extrabold text-right">Hours</th>
+                <th class="py-2.5 pl-3 font-extrabold">Verified By</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-stone-100">
+              ${entries.map(e => `
+                <tr class="sh-transcript-row align-top">
+                  <td class="py-3 pr-3 font-bold text-stone-800 whitespace-nowrap">${escapeHtml(e.service_date || "")}</td>
+                  <td class="py-3 px-3 font-bold text-teal-900">${escapeHtml(e.space_name || "Community Space")}</td>
+                  <td class="py-3 px-3">
+                    <div class="font-extrabold text-stone-900">${escapeHtml(e.activity_title || "")}</div>
+                    ${e.category ? `<div class="text-xs font-semibold text-stone-500">${escapeHtml(e.category)}</div>` : ""}
+                    ${e.description ? `<div class="text-xs text-stone-700 mt-0.5">${escapeHtml(e.description)}</div>` : ""}
+                    ${e.verifier_note ? `<div class="text-xs text-emerald-800 font-semibold mt-1">Verifier note: “${escapeHtml(e.verifier_note)}”</div>` : ""}
+                  </td>
+                  <td class="py-3 px-3 text-right font-black text-emerald-900 whitespace-nowrap">${formatHoursNumber(e.hours)}h</td>
+                  <td class="py-3 pl-3 text-xs font-semibold text-stone-700 whitespace-nowrap">
+                    <div class="font-extrabold text-stone-900">@${escapeHtml(e.verifier_username || "Space Admin")}</div>
+                    ${e.verified_at ? `<div class="text-stone-500">${escapeHtml(String(e.verified_at).slice(0, 10))}</div>` : ""}
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+      }
+    }
+  } catch (err) {
+    contentBox.classList.add("hidden");
+    errBox.classList.remove("hidden");
+    if (errMsg) errMsg.textContent = err.message || "This service hours verification link is invalid or has been revoked.";
+  }
+}
+window.loadPublicVerifyHours = loadPublicVerifyHours;
+
 
 
 

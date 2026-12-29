@@ -356,7 +356,7 @@ def seed_showcase():
             "content": (
                 "Standing ovation for **Samir Patel**! Not only did he mentor six first-generation college students through mock coding interviews, he also ran a *Senior Digital Fraud & Smartphone Safety* table at our center.\n"
                 "- Helped 14 retirees set up password managers and passkeys\n"
-                "- Shared his [Open Career Mentorship Repo](https://gooddeeds.space/#/groups) with everyone"
+                "- Shared his Open Career Mentorship materials in the Career Launchpad Space"
             ),
             "groups": [gid("Education"), gid("Career Launchpad")],
             "created_at": "2026-10-28 14:20:00",

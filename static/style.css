@@ -39,6 +39,7 @@
       radial-gradient(ellipse 60% 35% at 92% 4%, rgba(217, 119, 6, 0.055), transparent 65%);
     background-attachment: fixed;
     color: var(--gd-ink);
+    overflow-x: clip;
   }
   h1, h2, h3, h4, h5, h6 {
     font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
@@ -110,6 +111,20 @@ button.search-clear-btn {
   min-width: 28px;
 }
 
+button.inline-link-btn {
+  min-height: auto;
+  min-width: auto;
+  display: inline;
+  padding: 0;
+  vertical-align: baseline;
+}
+
+.gd-meta-link {
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+}
+
 /* Modern Elevated Hero Surface */
 #landing-hero-card {
   background: linear-gradient(135deg, #ffffff 0%, #fcfbf8 60%, #f3faf8 100%) !important;
@@ -176,7 +191,10 @@ button.card-expand-btn {
 }
 
 button.analytics-range-btn,
-a.analytics-range-btn {
+a.analytics-range-btn,
+button.sh-filter-pill,
+button.sh-action-btn,
+a.sh-action-btn {
   min-height: 32px;
   min-width: auto;
 }
@@ -348,4 +366,48 @@ input[type="search"]::-ms-reveal {
   display: none;
   width: 0;
   height: 0;
+}
+
+/* Official Printable Service Hours Transcript */
+.print-only {
+  display: none;
+}
+
+@media print {
+  html, body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #111827 !important;
+    font-size: 12pt !important;
+  }
+  header,
+  footer,
+  dialog,
+  #toast-popup,
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  main#main-content {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  #view-service-hours,
+  #view-verify-hours {
+    box-shadow: none !important;
+    border: none !important;
+  }
+  .gd-surface-card,
+  .volunteer-hero-surface {
+    box-shadow: none !important;
+    border: 1px solid #d6d3d1 !important;
+    break-inside: avoid;
+  }
+  .sh-entry-card,
+  .sh-transcript-row {
+    break-inside: avoid;
+  }
 }

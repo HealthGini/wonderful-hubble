@@ -1515,6 +1515,130 @@ def build_volunteer_connection_status_email(
     }
 
 
+def build_service_hours_submitted_admin_email(
+    admin_username: str,
+    student_username: str,
+    space_id: int,
+    space_name: str,
+    activity_title: str,
+    service_date: str,
+    hours: float,
+    description: str = "",
+    base_url: str = "http://localhost:8080",
+    pending_count: int = 1,
+    is_resubmission: bool = False,
+) -> dict:
+    clean_base = (base_url or "http://localhost:8080").rstrip("/")
+    review_url = f"{clean_base}/#/group/{int(space_id)}?tab=hours"
+    hrs_label = f"{hours:g} {'hour' if hours == 1 else 'hours'}"
+    action_prefix = "Updated volunteer hours to verify" if is_resubmission else "Action needed: Verify volunteer hours"
+    subject = f"{action_prefix} for @{student_username} in {space_name} ({hrs_label})"
+    queue_line = (
+        f"There are currently {int(pending_count)} volunteer service hour submissions awaiting verification in {space_name}."
+        if int(pending_count or 0) > 1
+        else f"This submission is ready for your verification in {space_name}."
+    )
+    intro = [
+        f"@{student_username} {'updated and resubmitted' if is_resubmission else 'logged'} {hrs_label} in {space_name} and needs a Space Admin to verify them.",
+        queue_line,
+    ]
+    quote_lines = [f"{activity_title} — {hrs_label} on {service_date}"]
+    if description:
+        quote_lines.append(description[:260])
+    quote_block = "\n".join(quote_lines)
+    note = "Open your Space's Service Hours tab to approve or request updates with one click. Verified hours are locked and added to the volunteer's official transcript."
+    text_body = (
+        f"Hello {admin_username},\n\n"
+        f"{intro[0]}\n{queue_line}\n\n"
+        f"Volunteer: @{student_username}\n"
+        f"Space: {space_name}\n"
+        f"Activity: {activity_title}\nDate: {service_date}\nHours: {hrs_label}\n"
+        + (f"Notes: {description[:260]}\n" if description else "")
+        + f"\nReview & verify submission:\n{review_url}"
+    )
+    html_body = render_branded_email(
+        badge_text="Volunteer Verification Needed",
+        accent_theme="teal",
+        heading=f"Verify {hrs_label} for @{student_username}",
+        greeting=f"Hello {admin_username},",
+        intro_paragraphs=intro,
+        quote_block=quote_block,
+        quote_caption=f"Space: {space_name} • {hrs_label} on {service_date}",
+        cta_label="Review & Verify Service Hours →",
+        cta_url=review_url,
+        secondary_note=note,
+        base_url=clean_base,
+    )
+    return {
+        "template_key": "service_hours_submitted_admin",
+        "category": "community",
+        "subject": subject,
+        "text_body": text_body,
+        "html_body": html_body,
+    }
+
+
+def build_service_hours_reviewed_email(
+    student_username: str,
+    verifier_username: str,
+    space_name: str,
+    activity_title: str,
+    service_date: str,
+    hours: float,
+    status: str,
+    verifier_note: str = "",
+    base_url: str = "http://localhost:8080",
+) -> dict:
+    clean_base = (base_url or "http://localhost:8080").rstrip("/")
+    hours_url = f"{clean_base}/#/service-hours"
+    status_u = str(status or "VERIFIED").upper()
+    hrs_label = f"{hours:g} {'hour' if hours == 1 else 'hours'}"
+    if status_u == "VERIFIED":
+        subject = f"✅ {hrs_label} verified by {space_name}!"
+        heading = f"Your {hrs_label} Have Been Verified!"
+        intro = [
+            f"@{verifier_username} verified your {hrs_label} for \"{activity_title}\" ({service_date}) in {space_name}.",
+        ]
+        note = "These hours now appear on your official GoodDeeds.space Verified Service Hours Transcript and counselor verification link."
+        accent = "teal"
+    else:
+        subject = f"Update needed on your service hours in {space_name}"
+        heading = "Service Hours Submission Returned"
+        intro = [
+            f"@{verifier_username} could not verify your {hrs_label} for \"{activity_title}\" ({service_date}) in {space_name} yet.",
+        ]
+        note = "You can edit the details and resubmit for verification anytime from your Service Hours page."
+        accent = "amber"
+
+    quote_body = verifier_note.strip() if verifier_note else f"{activity_title} • {hrs_label} on {service_date}"
+    text_body = (
+        f"Hello {student_username},\n\n"
+        f"{intro[0]}\n"
+        + (f"\nReviewer Note: {verifier_note.strip()}\n" if verifier_note else "")
+        + f"\n{note}\n\nView Your Service Hours:\n{hours_url}"
+    )
+    html_body = render_branded_email(
+        badge_text="Verified Service Hours" if status_u == "VERIFIED" else "Service Hours Update",
+        accent_theme=accent,
+        heading=heading,
+        greeting=f"Hello {student_username},",
+        intro_paragraphs=intro,
+        quote_block=quote_body,
+        quote_caption="Reviewer Note" if verifier_note else space_name,
+        cta_label="Open My Service Hours →",
+        cta_url=hours_url,
+        secondary_note=note,
+        base_url=clean_base,
+    )
+    return {
+        "template_key": "service_hours_reviewed",
+        "category": "community",
+        "subject": subject,
+        "text_body": text_body,
+        "html_body": html_body,
+    }
+
+
 def get_all_template_previews(base_url: str = "http://localhost:8080", unsubscribe_token: str = "sample-preview-token") -> list:
     """Returns rendered sample previews of all 16+ GoodDeeds Community email templates for inspection."""
     clean_base = (base_url or "http://localhost:8080").rstrip("/")
@@ -1536,6 +1660,8 @@ def get_all_template_previews(base_url: str = "http://localhost:8080", unsubscri
         ("3. Community Activity", "Weekly Joined Spaces Digest", build_weekly_digest_email("Maya_Lin", ["NAMI", "Neighborhood Mutual Aid"], ["🌟 4 new Kudos celebrated across your Spaces", "📅 Community Event: Saturday Food Pantry Restock (Nov 14 • 10:00 AM)", "📚 New Resource: Free Legal & Estate Planning Clinic Guide"], sample_unsub, clean_base)),
         ("4. Space Governance", "Promoted to Space Admin", build_space_role_updated_email("Elena_Wellness", 1, "NAMI", True, "Maya_Lin", clean_base)),
         ("4. Space Governance", "Removed from Space Notice", build_space_member_removed_email("Sample_User", "Neighborhood Mutual Aid", False, "Repeated off-topic commercial promotions", clean_base)),
+        ("4. Space Governance", "Volunteer Service Hours Awaiting Verification (to Space Admins)", build_service_hours_submitted_admin_email("Elena_Wellness", "Chloe_Green", 6, "NAMI Eastside", "Youth Ambassador Ending the Silence School Tabling", "2026-12-20", 2.5, "Hosted student resource table and shared 988 wallet cards.", clean_base, pending_count=2)),
+        ("4. Space Governance", "Volunteer Service Hours Verified / Reviewed (to Volunteer)", build_service_hours_reviewed_email("Chloe_Green", "Elena_Wellness", "NAMI Eastside", "Youth Ambassador Ending the Silence School Tabling", "2026-12-20", 2.5, "VERIFIED", "Thank you for representing NAMI Eastside so warmly!", clean_base)),
         ("5. Trust, Safety & Support", "Support Inquiry Confirmation (to User)", build_support_confirmation_email("Maya_Lin", 12, "Setting up a multi-chapter nonprofit Space", "Hi team, can multiple regional chapters share resources across Spaces?", clean_base)),
         ("5. Trust, Safety & Support", "Support Ticket Alert (to Support Team)", build_support_admin_alert_email("Maya_Lin", "maya@gooddeeds.space", 12, "Setting up a multi-chapter nonprofit Space", "Hi team, can multiple regional chapters share resources across Spaces?", "2026-10-31 07:30:00", clean_base)),
         ("5. Trust, Safety & Support", "Flagged Content Alert (to Moderators)", build_content_report_admin_alert_email("Elena_Wellness", "POST", 42, "Spam_Account", "Spam or misleading link", "Contains commercial solicitation link", "Click here for guaranteed crypto returns...", 7, clean_base)),

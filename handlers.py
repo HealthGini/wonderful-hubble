@@ -36,6 +36,7 @@ from database import (
     get_platform_stats,
     DEMO_PERSONA_EMAILS,
     VOLUNTEER_HELP_CATEGORIES,
+    normalize_space_themes,
     is_demo_seed_enabled,
     get_configured_admin_emails,
 )
@@ -68,6 +69,8 @@ from email_templates import (
     build_test_diagnostic_email,
     build_volunteer_connect_email,
     build_volunteer_connection_status_email,
+    build_service_hours_submitted_admin_email,
+    build_service_hours_reviewed_email,
     get_all_template_previews,
 )
 
@@ -1886,6 +1889,8 @@ ANALYTICS_EVENT_LABELS = {
     "volunteer_profile_saved": "Volunteer Profile Saved",
     "volunteer_connect_sent": "Volunteer Connect Request",
     "volunteer_filter": "Volunteer Directory Filter",
+    "service_hours_logged": "Service Hours Logged",
+    "service_hours_verified": "Service Hours Verified",
     "attachment_opened": "Attachment Opened",
     "invite_sent": "Invitation Sent",
     "share_link_clicked": "Share Link Copied",
@@ -1933,6 +1938,8 @@ def sanitize_metrics_route(raw_route: str) -> str:
     if len(s) > 1:
         s = s.rstrip("/")
     s = re.sub(r"[^A-Za-z0-9/_-]", "", s)
+    if s.startswith("/verify-hours/"):
+        s = "/verify-hours/:token"
     return (s or "/")[:120]
 
 
@@ -2126,6 +2133,13 @@ def _record_post_dispatch_activity(method, path, headers, body_bytes, status, re
         route = "/volunteers"
         if isinstance(req_body, dict) and req_body.get("help_category"):
             meta["category"] = req_body.get("help_category")
+    elif path_only == "/api/service-hours" and method == "POST":
+        event_type = "service_hours_logged"
+        route = "/service-hours"
+    elif path_only.startswith("/api/service-hours/") and path_only.endswith("/review") and method == "POST":
+        if isinstance(req_body, dict) and str(req_body.get("action") or "").lower() in ("verify", "approve"):
+            event_type = "service_hours_verified"
+            route = "/service-hours"
     elif (path_only.startswith("/api/groups/") and path_only.endswith("/invite") and method == "POST") or (
         path_only in ("/api/invites/website", "/api/invitations/website") and method == "POST"
     ):
@@ -2641,6 +2655,8 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         if not email or not username or not password:
             return error_response("Email, username, and password are required.")
+        if body.get("age_confirmed") is False:
+            return error_response("You must confirm that you are at least 13 years old to create an account.", 400)
 
         if (
             not is_demo_seed_enabled()
@@ -3438,6 +3454,26 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                 "preferred_contact_note": vp_row["preferred_contact_note"] or "",
                 "updated_at": vp_row["updated_at"],
             }
+        cursor.execute("""
+            SELECT COALESCE(show_verified_hours_badge, 1) as show_badge
+            FROM users WHERE id = ?
+        """, (target_id,))
+        sh_pref_row = cursor.fetchone()
+        show_badge = int((sh_pref_row["show_badge"] if sh_pref_row else 1) or 0)
+        cursor.execute("""
+            SELECT COALESCE(SUM(hours), 0) as total_hrs, COUNT(*) as cnt
+            FROM service_hours
+            WHERE user_id = ? AND status = 'VERIFIED'
+        """, (target_id,))
+        sh_row = cursor.fetchone()
+        is_self_profile = bool(user and user["id"] == target_id)
+        verified_hours_val = round(float(sh_row["total_hrs"] or 0.0), 2) if sh_row else 0.0
+        verified_cnt_val = int(sh_row["cnt"] or 0) if sh_row else 0
+        service_hours_summary = {
+            "show_badge": bool(show_badge),
+            "verified_hours": verified_hours_val if (show_badge or is_self_profile) else 0.0,
+            "verified_count": verified_cnt_val if (show_badge or is_self_profile) else 0,
+        }
         conn.close()
 
         uid = user["id"] if user else None
@@ -3452,6 +3488,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             "user": u_data,
             "stats": stats_data,
             "volunteer_profile": volunteer_profile,
+            "service_hours_summary": service_hours_summary,
             "history": enriched_history,
             "authored_posts": authored_posts,
             "given_kudos": given_kudos,
@@ -3758,6 +3795,12 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         if exclude_subtype == "EVENT":
             where_parts.append("((',' || UPPER(COALESCE(f.post_subtype, '')) || ',') NOT LIKE '%,EVENT,%' AND (f.event_date IS NULL OR f.event_date = ''))")
 
+        exclude_past_events = query.get("exclude_past_events", [""])[0].strip().lower() in ("1", "true", "yes")
+        if exclude_past_events:
+            today_iso = datetime.date.today().isoformat()
+            where_parts.append("(f.event_date IS NULL OR TRIM(f.event_date) = '' OR SUBSTR(TRIM(f.event_date), 1, 10) >= ?)")
+            params.append(today_iso)
+
         category_param = query.get("category", [""])[0].strip()
         if category_param:
             where_parts.append("LOWER(COALESCE(f.category, '')) = LOWER(?)")
@@ -3959,6 +4002,56 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                     filtered_feed_items.append(it)
                     continue
             feed_items = filtered_feed_items
+
+        diversify_mode = query.get("diversify", [""])[0].strip().lower() in ("1", "true", "yes")
+        if diversify_mode and not search and len(feed_items) > 2:
+            today_iso = datetime.date.today().isoformat()
+            def _highlight_bucket(it):
+                itype = (it.get("item_type") or "").upper()
+                cat = (it.get("category") or it.get("theme") or "General").strip().lower()
+                if itype == "KUDOS":
+                    return "kudos"
+                ev_d = str(it.get("event_date") or "").strip()[:10]
+                if ev_d and ev_d >= today_iso:
+                    return f"event:{cat}"
+                return f"post:{cat}"
+
+            # Gently deprioritize pure senior-only stories from permanently occupying slot #1
+            # while keeping them in the highlights rotation, and interleave categories/types.
+            def _is_senior_only(it):
+                cat_l = (it.get("category") or "").strip().lower()
+                return "senior" in cat_l
+
+            ordered_pool = sorted(
+                feed_items,
+                key=lambda x: (
+                    0 if _is_senior_only(x) else 1,
+                    1 if (str(x.get("event_date") or "").strip()[:10] >= today_iso) else 0,
+                    x.get("_rank_score") or 0.0,
+                    x.get("created_at") or "",
+                    x.get("id") or 0,
+                ),
+                reverse=True,
+            )
+            buckets = {}
+            bucket_order = []
+            for it in ordered_pool:
+                b = _highlight_bucket(it)
+                if b not in buckets:
+                    buckets[b] = []
+                    bucket_order.append(b)
+                buckets[b].append(it)
+            diversified = []
+            while bucket_order:
+                next_order = []
+                for b in bucket_order:
+                    if buckets[b]:
+                        diversified.append(buckets[b].pop(0))
+                        if buckets[b]:
+                            next_order.append(b)
+                bucket_order = next_order
+            feed_items = diversified
+
         total_count = len(feed_items)
 
         if limit_param.isdigit():
@@ -4379,17 +4472,14 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         filtered_groups = []
         for g in raw_groups:
             gid = g["id"]
-            try:
-                g["themes"] = json.loads(g["themes"]) if g["themes"] else []
-            except Exception:
-                g["themes"] = []
+            g["themes"] = normalize_space_themes(g.get("themes"))
             
             if theme_filter:
                 THEME_ALIASES = {
                     "Inspiring Stories": ["Inspiring Stories", "Inspiring Story", "Inspiring Stories & Wisdom"],
-                    "Wellbeing & Care": ["Wellbeing & Care", "Mental Health", "Wellness", "Mindfulness", "Mental Health & Peer Listening"],
+                    "Wellbeing & Care": ["Wellbeing & Care", "Mental Health", "Wellness", "Mindfulness", "Mental Health & Peer Listening", "Community Resources"],
                     "Skills & Learning": ["Skills & Learning", "Educational", "Education", "Education & Skill Building"],
-                    "Community & Action": ["Community & Action", "General", "General & Mutual Aid"]
+                    "Community & Action": ["Community & Action", "General", "General & Mutual Aid", "Events", "Resources"]
                 }
                 target_themes = set(THEME_ALIASES.get(theme_filter, [theme_filter]))
                 if not any(t in g["themes"] for t in target_themes):
@@ -4519,11 +4609,47 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             conn.close()
             return json_response({"members": rows, "roster": rows})
 
+        elif subres in ("service-hours", "service_hours"):
+            if not user:
+                conn.close()
+                return error_response("Login required", 401)
+            is_super_admin = (user.get("is_site_admin") == 1)
+            is_space_admin = False
+            if not is_super_admin:
+                cursor.execute("SELECT is_admin FROM group_members WHERE group_id = ? AND user_id = ?", (gid, user["id"]))
+                adm_r = cursor.fetchone()
+                is_space_admin = bool(adm_r and adm_r["is_admin"] == 1)
+            if not (is_super_admin or is_space_admin):
+                conn.close()
+                return error_response("Forbidden: Only Space Admins can review Space service hours.", 403)
+            cursor.execute("""
+                SELECT sh.*,
+                       u.username as student_username, u.avatar_url as student_avatar,
+                       vu.username as verifier_username,
+                       fi.title as event_title
+                FROM service_hours sh
+                JOIN users u ON sh.user_id = u.id
+                LEFT JOIN users vu ON sh.verified_by = vu.id
+                LEFT JOIN feed_items fi ON sh.event_item_id = fi.id
+                WHERE sh.group_id = ?
+                ORDER BY CASE sh.status WHEN 'PENDING' THEN 0 WHEN 'VERIFIED' THEN 1 ELSE 2 END,
+                         sh.service_date DESC, sh.id DESC
+            """, (gid,))
+            entries = [dict(r) for r in cursor.fetchall()]
+            pending_cnt = sum(1 for e in entries if e["status"] == "PENDING")
+            verified_total = round(sum(float(e["hours"] or 0.0) for e in entries if e["status"] == "VERIFIED"), 2)
+            conn.close()
+            return json_response({
+                "success": True,
+                "space_id": gid,
+                "space_name": g_row["name"],
+                "pending_count": pending_cnt,
+                "verified_total_hours": verified_total,
+                "entries": entries,
+            })
+
         g_data = dict(g_row)
-        try:
-            g_data["themes"] = json.loads(g_data["themes"]) if g_data["themes"] else []
-        except Exception:
-            g_data["themes"] = []
+        g_data["themes"] = normalize_space_themes(g_data.get("themes"))
 
         cursor.execute("""
             SELECT u.id, u.username, u.avatar_url, u.bio, u.is_site_admin, gm.is_admin, gm.joined_at
@@ -4592,6 +4718,15 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             ORDER BY m.created_at DESC, m.id DESC
         """, (gid,))
         g_data["chat_messages"] = [dict(r) for r in cursor.fetchall()]
+
+        if g_data["is_admin"]:
+            cursor.execute(
+                "SELECT COUNT(*) as cnt FROM service_hours WHERE group_id = ? AND status = 'PENDING'",
+                (gid,),
+            )
+            g_data["pending_service_hours_count"] = int(cursor.fetchone()["cnt"] or 0)
+        else:
+            g_data["pending_service_hours_count"] = 0
 
         conn.close()
         return json_response({"group": g_data})
@@ -5758,16 +5893,38 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
     # ================== CUSTOMER SERVICE PORTAL ==================
     if path_only in ("/api/support", "/api/customer_service", "/api/inquiry", "/api/inquiries") and method == "POST":
-        if not user:
-            return error_response("Login required to submit customer service requests", 401)
-        subject = body.get("subject", "").strip()
-        message = body.get("message", "").strip()
+        # Spam honeypot check for public contact submissions
+        if str(body.get("website") or body.get("hp_field") or "").strip():
+            return json_response({"success": True, "message": "Customer service inquiry submitted successfully."})
+
+        client_ip = get_client_ip(headers)
+        rl_id = f"u:{user['id']}" if user else f"ip:{client_ip}"
+        is_allowed, rl_err = check_auth_rate_limit("support", rl_id, max_requests=8, window_seconds=900.0)
+        if not is_allowed:
+            return error_response(rl_err, 429)
+
+        subject = str(body.get("subject") or "").strip()[:200]
+        message = str(body.get("message") or "").strip()[:4000]
         if not subject or not message:
             return error_response("Subject and message are required.")
 
+        if user:
+            sender_uid = user["id"]
+            sender_name = user["username"]
+            sender_email = user["email"]
+        else:
+            sender_uid = None
+            sender_name = str(body.get("sender_name") or body.get("name") or "").strip()[:120] or "Community Visitor"
+            sender_email = str(body.get("sender_email") or body.get("email") or "").strip()[:200]
+            if not sender_email or "@" not in sender_email or "." not in sender_email.split("@")[-1]:
+                return error_response("Please provide a valid email address so we can reply to you.", 400)
+
         conn = get_db()
         cursor = conn.cursor()
-        cursor.execute("INSERT INTO customer_service_inquiries (user_id, subject, message) VALUES (?, ?, ?)", (user["id"], subject, message))
+        cursor.execute(
+            "INSERT INTO customer_service_inquiries (user_id, sender_name, sender_email, subject, message) VALUES (?, ?, ?, ?, ?)",
+            (sender_uid, sender_name, sender_email, subject, message),
+        )
         inquiry_id = cursor.lastrowid
         submitted_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         conn.commit()
@@ -5775,13 +5932,13 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         support_alert_recipient = os.environ.get("SUPPORT_ALERT_EMAIL", "support@gooddeeds.space")
         dispatch_email_template(
-            user["email"],
-            build_support_confirmation_email(user["username"], inquiry_id, subject, message, base_url),
+            sender_email,
+            build_support_confirmation_email(sender_name, inquiry_id, subject, message, base_url),
         )
         dispatch_email_template(
             support_alert_recipient,
-            build_support_admin_alert_email(user["username"], user["email"], inquiry_id, subject, message, submitted_at, base_url),
-            reply_to=user["email"],
+            build_support_admin_alert_email(sender_name, sender_email, inquiry_id, subject, message, submitted_at, base_url),
+            reply_to=sender_email,
         )
 
         return json_response({"success": True, "message": "Customer service inquiry submitted successfully."})
@@ -5794,9 +5951,11 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         conn = get_db()
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT c.*, u.username, u.email
+            SELECT c.*,
+                   COALESCE(u.username, NULLIF(c.sender_name, ''), 'Community Visitor') as username,
+                   COALESCE(u.email, c.sender_email, '') as email
             FROM customer_service_inquiries c
-            JOIN users u ON c.user_id = u.id
+            LEFT JOIN users u ON c.user_id = u.id
             ORDER BY c.created_at DESC
         """)
         rows = [dict(r) for r in cursor.fetchall()]
@@ -6205,6 +6364,577 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             "connection_id": conn_id,
             "status": next_status,
         })
+
+    # ================== SERVICE HOURS LOGGING, VERIFICATION & COUNSELOR TRANSCRIPT ==================
+    def _build_service_hours_summary(entries_list):
+        verified_hrs = round(sum(float(e.get("hours") or 0.0) for e in entries_list if e.get("status") == "VERIFIED"), 2)
+        pending_hrs = round(sum(float(e.get("hours") or 0.0) for e in entries_list if e.get("status") == "PENDING"), 2)
+        self_hrs = round(sum(float(e.get("hours") or 0.0) for e in entries_list if e.get("status") == "SELF_LOGGED"), 2)
+        declined_cnt = sum(1 for e in entries_list if e.get("status") == "DECLINED")
+        verified_cnt = sum(1 for e in entries_list if e.get("status") == "VERIFIED")
+        space_totals = {}
+        for e in entries_list:
+            if e.get("status") == "VERIFIED":
+                sname = e.get("space_name") or "Community Space"
+                space_totals[sname] = round(space_totals.get(sname, 0.0) + float(e.get("hours") or 0.0), 2)
+        space_breakdown = [{"space_name": k, "hours": v} for k, v in sorted(space_totals.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return {
+            "verified_hours": verified_hrs,
+            "pending_hours": pending_hrs,
+            "self_logged_hours": self_hrs,
+            "total_logged_hours": round(verified_hrs + pending_hrs + self_hrs, 2),
+            "verified_count": verified_cnt,
+            "declined_count": declined_cnt,
+            "space_breakdown": space_breakdown,
+        }
+
+    def _fetch_user_service_hours(cursor, target_uid):
+        cursor.execute("""
+            SELECT sh.*,
+                   g.name as space_name,
+                   vu.username as verifier_username,
+                   fi.title as event_title
+            FROM service_hours sh
+            LEFT JOIN groups g ON sh.group_id = g.id
+            LEFT JOIN users vu ON sh.verified_by = vu.id
+            LEFT JOIN feed_items fi ON sh.event_item_id = fi.id
+            WHERE sh.user_id = ?
+            ORDER BY sh.service_date DESC, sh.id DESC
+        """, (target_uid,))
+        return [dict(r) for r in cursor.fetchall()]
+
+    def _queue_space_admin_service_hours_notifications(
+        conn, cursor, gid, space_name, submitter_user, entry_id, activity_title, service_date, hours, description, is_resubmission=False
+    ):
+        # Notify all active Space Admins of this Space (excluding the submitter).
+        # If no other Space Admin exists (e.g. sole Space Admin logged their own hours),
+        # automatically fall back to active Site Admins so no verification request is stranded.
+        cursor.execute("""
+            SELECT DISTINCT u.id, u.username, u.email
+            FROM group_members gm
+            JOIN users u ON gm.user_id = u.id
+            WHERE gm.group_id = ?
+              AND gm.is_admin = 1
+              AND COALESCE(u.is_banned, 0) = 0
+              AND u.id != ?
+        """, (gid, submitter_user["id"]))
+        admins = [dict(r) for r in cursor.fetchall()]
+        if not admins:
+            cursor.execute("""
+                SELECT DISTINCT id, username, email
+                FROM users
+                WHERE is_site_admin = 1
+                  AND COALESCE(is_banned, 0) = 0
+                  AND id != ?
+            """, (submitter_user["id"],))
+            admins = [dict(r) for r in cursor.fetchall()]
+
+        cursor.execute(
+            "SELECT COUNT(*) as cnt FROM service_hours WHERE group_id = ? AND status = 'PENDING'",
+            (gid,),
+        )
+        p_row = cursor.fetchone()
+        pending_count = int((p_row["cnt"] if p_row else 1) or 1)
+
+        hrs_label = f"{hours:g}h"
+        action_verb = "updated" if is_resubmission else "logged"
+        email_jobs = []
+        for adm in admins:
+            create_in_app_notification(
+                conn,
+                adm["id"],
+                submitter_user["id"],
+                "SERVICE_HOURS_PENDING",
+                entry_id,
+                f"⏱️ @{submitter_user['username']} {action_verb} {hrs_label} in {space_name} awaiting verification: \"{activity_title[:55]}\"",
+                f"/#/group/{gid}?tab=hours",
+            )
+            if adm.get("email"):
+                email_jobs.append((
+                    adm["email"],
+                    build_service_hours_submitted_admin_email(
+                        admin_username=adm["username"],
+                        student_username=submitter_user["username"],
+                        space_id=gid,
+                        space_name=space_name,
+                        activity_title=activity_title,
+                        service_date=service_date,
+                        hours=hours,
+                        description=description,
+                        base_url=base_url,
+                        pending_count=pending_count,
+                        is_resubmission=is_resubmission,
+                    ),
+                ))
+        return email_jobs
+
+    if path_only in ("/api/service-hours/me", "/api/service-hours") and method == "GET":
+        if not user:
+            return error_response("Login required to view your service hours", 401)
+        conn = get_db()
+        cursor = conn.cursor()
+        entries = _fetch_user_service_hours(cursor, user["id"])
+        cursor.execute(
+            "SELECT COALESCE(show_verified_hours_badge, 1) as show_badge, service_hours_share_token FROM users WHERE id = ?",
+            (user["id"],),
+        )
+        u_sh = cursor.fetchone()
+        show_badge = bool(int((u_sh["show_badge"] if u_sh else 1) or 0))
+        share_tok = (u_sh["service_hours_share_token"] if u_sh else None) or ""
+        # Spaces where current user is Space Admin (or all Spaces if Site Admin) with pending counts
+        if user.get("is_site_admin") == 1:
+            cursor.execute("""
+                SELECT g.id, g.name,
+                       (SELECT COUNT(*) FROM service_hours sh WHERE sh.group_id = g.id AND sh.status = 'PENDING') as pending_count
+                FROM groups g
+                ORDER BY pending_count DESC, g.name ASC
+            """)
+        else:
+            cursor.execute("""
+                SELECT g.id, g.name,
+                       (SELECT COUNT(*) FROM service_hours sh WHERE sh.group_id = g.id AND sh.status = 'PENDING') as pending_count
+                FROM group_members gm
+                JOIN groups g ON gm.group_id = g.id
+                WHERE gm.user_id = ? AND gm.is_admin = 1
+                ORDER BY pending_count DESC, g.name ASC
+            """, (user["id"],))
+        admin_spaces = [dict(r) for r in cursor.fetchall()]
+        conn.close()
+        summary = _build_service_hours_summary(entries)
+        return json_response({
+            "success": True,
+            "entries": entries,
+            "summary": summary,
+            "show_verified_hours_badge": show_badge,
+            "share_token": share_tok,
+            "share_url": f"{base_url}/#/verify-hours/{share_tok}" if share_tok else "",
+            "admin_spaces": admin_spaces,
+            "categories": list(VOLUNTEER_HELP_CATEGORIES),
+        })
+
+    if path_only == "/api/service-hours/export" and method == "GET":
+        if not user:
+            return error_response("Login required to export service hours", 401)
+        conn = get_db()
+        cursor = conn.cursor()
+        entries = _fetch_user_service_hours(cursor, user["id"])
+        conn.close()
+
+        def _csv_safe(val):
+            s = str(val if val is not None else "")
+            if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+                return "'" + s
+            return s
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["Date", "Status", "Hours", "Space / Organization", "Activity", "Category", "Description", "Verified By", "Verified At", "Reviewer Note"])
+        for e in entries:
+            writer.writerow([
+                _csv_safe(e.get("service_date") or ""),
+                _csv_safe(e.get("status") or ""),
+                f"{float(e.get('hours') or 0.0):.2f}",
+                _csv_safe(e.get("space_name") or "Independent (Self-Logged)"),
+                _csv_safe(e.get("activity_title") or ""),
+                _csv_safe(e.get("category") or ""),
+                _csv_safe(e.get("description") or ""),
+                _csv_safe(e.get("verifier_username") or ""),
+                _csv_safe(e.get("verified_at") or ""),
+                _csv_safe(e.get("verifier_note") or ""),
+            ])
+        csv_body = buf.getvalue()
+        safe_uname = re.sub(r"[^A-Za-z0-9_-]", "_", str(user.get("username") or "member"))[:40]
+        return (
+            200,
+            {
+                "Content-Type": "text/csv; charset=utf-8",
+                "Content-Disposition": f'attachment; filename="gooddeeds-service-hours-{safe_uname}.csv"',
+            },
+            csv_body,
+        )
+
+    if path_only == "/api/service-hours/preferences" and method in ("PUT", "POST"):
+        if not user:
+            return error_response("Login required", 401)
+        show_badge = 1 if body.get("show_verified_hours_badge", True) not in (False, 0, "0", "false") else 0
+        conn = get_db()
+        conn.execute("UPDATE users SET show_verified_hours_badge = ? WHERE id = ?", (show_badge, user["id"]))
+        conn.commit()
+        conn.close()
+        return json_response({"success": True, "show_verified_hours_badge": bool(show_badge)})
+
+    if path_only == "/api/service-hours/share-token" and method == "POST":
+        if not user:
+            return error_response("Login required", 401)
+        new_tok = secrets.token_urlsafe(24)
+        conn = get_db()
+        conn.execute("UPDATE users SET service_hours_share_token = ? WHERE id = ?", (new_tok, user["id"]))
+        conn.commit()
+        conn.close()
+        return json_response({
+            "success": True,
+            "share_token": new_tok,
+            "share_url": f"{base_url}/#/verify-hours/{new_tok}",
+        })
+
+    if path_only == "/api/service-hours/share-token" and method == "DELETE":
+        if not user:
+            return error_response("Login required", 401)
+        conn = get_db()
+        conn.execute("UPDATE users SET service_hours_share_token = NULL WHERE id = ?", (user["id"],))
+        conn.commit()
+        conn.close()
+        return json_response({"success": True, "share_token": "", "share_url": ""})
+
+    if path_only.startswith("/api/service-hours/verify/") and method == "GET":
+        token_seg = path_only.split("/api/service-hours/verify/", 1)[1].strip()
+        if not token_seg or len(token_seg) < 12:
+            return error_response("Invalid verification link.", 404)
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT id, username, avatar_url, created_at
+            FROM users
+            WHERE service_hours_share_token = ? AND COALESCE(is_banned, 0) = 0
+        """, (token_seg,))
+        st_user = cursor.fetchone()
+        if not st_user:
+            conn.close()
+            return error_response("This service hours verification link is invalid or has been revoked.", 404)
+        cursor.execute("""
+            SELECT sh.id, sh.activity_title, sh.service_date, sh.hours, sh.category, sh.description,
+                   sh.verified_at, sh.verifier_note, sh.group_id,
+                   g.name as space_name,
+                   vu.username as verifier_username
+            FROM service_hours sh
+            LEFT JOIN groups g ON sh.group_id = g.id
+            LEFT JOIN users vu ON sh.verified_by = vu.id
+            WHERE sh.user_id = ? AND sh.status = 'VERIFIED'
+            ORDER BY sh.service_date DESC, sh.id DESC
+        """, (st_user["id"],))
+        verified_entries = [dict(r) for r in cursor.fetchall()]
+        conn.close()
+
+        verified_hrs = round(sum(float(e.get("hours") or 0.0) for e in verified_entries), 2)
+        space_totals = {}
+        for e in verified_entries:
+            sname = e.get("space_name") or "Community Space"
+            space_totals[sname] = round(space_totals.get(sname, 0.0) + float(e.get("hours") or 0.0), 2)
+        space_breakdown = [{"space_name": k, "hours": v} for k, v in sorted(space_totals.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return json_response({
+            "success": True,
+            "student": {
+                "username": st_user["username"],
+                "avatar_url": st_user["avatar_url"] or "",
+                "member_since": st_user["created_at"],
+            },
+            "verified_hours": verified_hrs,
+            "verified_count": len(verified_entries),
+            "space_breakdown": space_breakdown,
+            "entries": verified_entries,
+            "verified_as_of": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        })
+
+    if path_only == "/api/service-hours" and method == "POST":
+        if not user:
+            return error_response("Login required to log service hours", 401)
+        activity_title = str(body.get("activity_title") or "").strip()[:160]
+        service_date = str(body.get("service_date") or "").strip()[:10]
+        category = str(body.get("category") or "Community Support").strip()[:80] or "Community Support"
+        description = str(body.get("description") or "").strip()[:1200]
+        raw_hours = body.get("hours")
+        raw_gid = body.get("group_id")
+        raw_ev_id = body.get("event_item_id")
+
+        if not activity_title:
+            return error_response("Please provide an activity title.", 400)
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", service_date):
+            return error_response("Please select a valid service date (YYYY-MM-DD).", 400)
+        try:
+            svc_dt = datetime.date.fromisoformat(service_date)
+            if svc_dt > (datetime.date.today() + datetime.timedelta(days=1)):
+                return error_response("Service date cannot be in the future.", 400)
+        except ValueError:
+            return error_response("Please select a valid calendar date.", 400)
+        try:
+            hours_val = round(float(raw_hours), 2)
+        except (TypeError, ValueError):
+            return error_response("Please enter valid hours (between 0.25 and 24).", 400)
+        if hours_val < 0.25 or hours_val > 24.0:
+            return error_response("Hours per entry must be between 0.25 and 24.", 400)
+
+        ok_mod, mod_err = check_content_moderation(user, [activity_title, category, description])
+        if not ok_mod:
+            return error_response(mod_err, 400)
+
+        gid = None
+        if raw_gid not in (None, "", 0, "0"):
+            try:
+                gid = int(raw_gid)
+            except (TypeError, ValueError):
+                return error_response("Invalid Space selected.", 400)
+        ev_id = None
+        if raw_ev_id not in (None, "", 0, "0"):
+            try:
+                ev_id = int(raw_ev_id)
+            except (TypeError, ValueError):
+                ev_id = None
+
+        conn = get_db()
+        cursor = conn.cursor()
+        space_name = ""
+        if gid is not None:
+            cursor.execute("SELECT id, name FROM groups WHERE id = ?", (gid,))
+            g_row = cursor.fetchone()
+            if not g_row:
+                conn.close()
+                return error_response("Selected Space was not found.", 404)
+            space_name = g_row["name"]
+            status_val = "PENDING"
+        else:
+            status_val = "SELF_LOGGED"
+
+        cursor.execute("""
+            INSERT INTO service_hours
+              (user_id, group_id, event_item_id, activity_title, service_date, hours, category, description, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (user["id"], gid, ev_id, activity_title, service_date, hours_val, category, description, status_val))
+        entry_id = cursor.lastrowid
+
+        admin_email_jobs = []
+        if gid is not None:
+            admin_email_jobs = _queue_space_admin_service_hours_notifications(
+                conn, cursor, gid, space_name, user, entry_id, activity_title, service_date, hours_val, description, is_resubmission=False
+            )
+        conn.commit()
+        entries = _fetch_user_service_hours(cursor, user["id"])
+        created_entry = next((e for e in entries if e["id"] == entry_id), None)
+        conn.close()
+
+        for adm_email, adm_tpl in admin_email_jobs:
+            dispatch_email_template(adm_email, adm_tpl)
+
+        return json_response({
+            "success": True,
+            "entry": created_entry,
+            "summary": _build_service_hours_summary(entries),
+            "notified_admins_count": len(admin_email_jobs),
+        }, 201)
+
+    if path_only.startswith("/api/service-hours/") and path_only.endswith("/review") and method == "POST":
+        if not user:
+            return error_response("Login required", 401)
+        parts = path_only.split("/")
+        try:
+            entry_id = int(parts[3])
+        except (ValueError, IndexError):
+            return error_response("Invalid service hours entry ID.", 400)
+
+        action = str(body.get("action") or "").strip().lower()
+        note = str(body.get("note") or body.get("verifier_note") or "").strip()[:400]
+        if action in ("verify", "approve", "verified"):
+            next_status = "VERIFIED"
+        elif action in ("decline", "declined", "reject", "return"):
+            next_status = "DECLINED"
+        else:
+            return error_response("Invalid action. Use 'verify' or 'decline'.", 400)
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT sh.*, g.name as space_name, u.username as student_username, u.email as student_email
+            FROM service_hours sh
+            LEFT JOIN groups g ON sh.group_id = g.id
+            JOIN users u ON sh.user_id = u.id
+            WHERE sh.id = ?
+        """, (entry_id,))
+        e_row = cursor.fetchone()
+        if not e_row:
+            conn.close()
+            return error_response("Service hours entry not found.", 404)
+        if not e_row["group_id"]:
+            conn.close()
+            return error_response("Self-logged entries without a Space cannot be Space-verified.", 400)
+
+        # Anti-fraud invariant: users can NEVER self-verify their own service hours
+        if e_row["user_id"] == user["id"]:
+            conn.close()
+            return error_response("Forbidden: You cannot verify your own service hours. Ask another Space Admin to review them.", 403)
+
+        is_super_admin = (user.get("is_site_admin") == 1)
+        is_space_admin = False
+        if not is_super_admin:
+            cursor.execute(
+                "SELECT is_admin FROM group_members WHERE group_id = ? AND user_id = ?",
+                (e_row["group_id"], user["id"]),
+            )
+            adm_r = cursor.fetchone()
+            is_space_admin = bool(adm_r and adm_r["is_admin"] == 1)
+        if not (is_super_admin or is_space_admin):
+            conn.close()
+            return error_response("Forbidden: Only Space Admins for this Space can verify or decline these hours.", 403)
+
+        cursor.execute("""
+            UPDATE service_hours
+            SET status = ?, verified_by = ?, verified_at = CURRENT_TIMESTAMP, verifier_note = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        """, (next_status, user["id"], note, entry_id))
+
+        hrs_label = f"{float(e_row['hours']):g}h"
+        space_label = e_row["space_name"] or "your Space"
+        notif_msg = (
+            f"✅ @{user['username']} verified your {hrs_label} in {space_label}: \"{e_row['activity_title'][:50]}\""
+            if next_status == "VERIFIED"
+            else f"📝 @{user['username']} requested updates on your {hrs_label} in {space_label}: \"{e_row['activity_title'][:50]}\""
+        )
+        create_in_app_notification(
+            conn,
+            e_row["user_id"],
+            user["id"],
+            "SERVICE_HOURS_REVIEWED",
+            entry_id,
+            notif_msg,
+            "/#/service-hours",
+        )
+        conn.commit()
+        conn.close()
+
+        if e_row["student_email"]:
+            dispatch_email_template(
+                e_row["student_email"],
+                build_service_hours_reviewed_email(
+                    student_username=e_row["student_username"],
+                    verifier_username=user["username"],
+                    space_name=space_label,
+                    activity_title=e_row["activity_title"],
+                    service_date=e_row["service_date"],
+                    hours=float(e_row["hours"]),
+                    status=next_status,
+                    verifier_note=note,
+                    base_url=base_url,
+                ),
+            )
+        return json_response({
+            "success": True,
+            "entry_id": entry_id,
+            "status": next_status,
+            "verified_by": user["username"],
+            "verifier_note": note,
+        })
+
+    if path_only.startswith("/api/service-hours/") and method in ("PUT", "DELETE"):
+        if not user:
+            return error_response("Login required", 401)
+        parts = path_only.split("/")
+        if len(parts) == 4 and parts[3].isdigit():
+            entry_id = int(parts[3])
+            conn = get_db()
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM service_hours WHERE id = ?", (entry_id,))
+            e_row = cursor.fetchone()
+            if not e_row:
+                conn.close()
+                return error_response("Service hours entry not found.", 404)
+            is_owner = (e_row["user_id"] == user["id"])
+            is_site_admin = (user.get("is_site_admin") == 1)
+            if not (is_owner or is_site_admin):
+                conn.close()
+                return error_response("Forbidden: You can only modify your own service hours entries.", 403)
+
+            if method == "DELETE":
+                cursor.execute("DELETE FROM service_hours WHERE id = ?", (entry_id,))
+                conn.commit()
+                conn.close()
+                return json_response({"success": True, "deleted_id": entry_id})
+
+            # PUT (edit) — verified entries are immutable to preserve transcript integrity
+            if e_row["status"] == "VERIFIED":
+                conn.close()
+                return error_response("Forbidden: Verified service hours are locked and cannot be edited.", 403)
+
+            activity_title = str(body.get("activity_title") or e_row["activity_title"]).strip()[:160]
+            service_date = str(body.get("service_date") or e_row["service_date"]).strip()[:10]
+            category = str(body.get("category") or e_row["category"] or "Community Support").strip()[:80]
+            description = str(body.get("description") if "description" in body else (e_row["description"] or "")).strip()[:1200]
+            raw_hours = body.get("hours") if "hours" in body else e_row["hours"]
+            raw_gid = body.get("group_id") if "group_id" in body else e_row["group_id"]
+
+            if not activity_title or not re.match(r"^\d{4}-\d{2}-\d{2}$", service_date):
+                conn.close()
+                return error_response("Valid activity title and service date (YYYY-MM-DD) are required.", 400)
+            try:
+                svc_dt = datetime.date.fromisoformat(service_date)
+                if svc_dt > (datetime.date.today() + datetime.timedelta(days=1)):
+                    conn.close()
+                    return error_response("Service date cannot be in the future.", 400)
+                hours_val = round(float(raw_hours), 2)
+            except (TypeError, ValueError):
+                conn.close()
+                return error_response("Invalid date or hours value.", 400)
+            if hours_val < 0.25 or hours_val > 24.0:
+                conn.close()
+                return error_response("Hours per entry must be between 0.25 and 24.", 400)
+
+            gid = None
+            if raw_gid not in (None, "", 0, "0"):
+                try:
+                    gid = int(raw_gid)
+                except (TypeError, ValueError):
+                    conn.close()
+                    return error_response("Invalid Space selected.", 400)
+
+            space_name = ""
+            if gid is not None:
+                cursor.execute("SELECT id, name FROM groups WHERE id = ?", (gid,))
+                g_row = cursor.fetchone()
+                if not g_row:
+                    conn.close()
+                    return error_response("Selected Space was not found.", 404)
+                space_name = g_row["name"]
+                next_status = "PENDING"
+            else:
+                next_status = "SELF_LOGGED"
+
+            cursor.execute("""
+                UPDATE service_hours
+                SET group_id = ?, activity_title = ?, service_date = ?, hours = ?, category = ?, description = ?,
+                    status = ?, verified_by = NULL, verified_at = NULL, verifier_note = '', updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            """, (gid, activity_title, service_date, hours_val, category, description, next_status, entry_id))
+            details_changed = (
+                float(e_row["hours"] or 0.0) != hours_val
+                or str(e_row["service_date"] or "") != service_date
+                or str(e_row["activity_title"] or "") != activity_title
+            )
+            admin_email_jobs = []
+            if gid is not None and (e_row["status"] == "DECLINED" or e_row["group_id"] != gid or details_changed):
+                admin_email_jobs = _queue_space_admin_service_hours_notifications(
+                    conn,
+                    cursor,
+                    gid,
+                    space_name,
+                    user,
+                    entry_id,
+                    activity_title,
+                    service_date,
+                    hours_val,
+                    description,
+                    is_resubmission=(e_row["group_id"] == gid),
+                )
+            conn.commit()
+            entries = _fetch_user_service_hours(cursor, e_row["user_id"])
+            updated_entry = next((e for e in entries if e["id"] == entry_id), None)
+            conn.close()
+
+            for adm_email, adm_tpl in admin_email_jobs:
+                dispatch_email_template(adm_email, adm_tpl)
+
+            return json_response({
+                "success": True,
+                "entry": updated_entry,
+                "summary": _build_service_hours_summary(entries),
+                "notified_admins_count": len(admin_email_jobs),
+            })
 
     # ================== FIRST-PARTY PRIVACY-FIRST ANALYTICS ENDPOINTS ==================
     if path_only == "/api/metrics/event" and method == "POST":

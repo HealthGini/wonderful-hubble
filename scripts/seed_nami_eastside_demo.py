@@ -23,7 +23,7 @@ from email_templates import load_dotenv_file
 if os.environ.get("GOODDEEDS_SKIP_DOTENV") != "1":
     load_dotenv_file()
 
-from database import DB_PATH, init_db
+from database import DB_PATH, init_db, seed_demo_service_hours
 
 
 def _make_txt_data_uri(filename: str, body_text: str) -> str:
@@ -654,6 +654,9 @@ def seed_nami_eastside():
                 """,
                 (et, rt, vh, uid, ref, dev, json.dumps(meta), ts),
             )
+
+    # 9. Ensure realistic NAMI Eastside & community Service Hours are seeded
+    seed_demo_service_hours(cur)
 
     conn.commit()
     conn.close()

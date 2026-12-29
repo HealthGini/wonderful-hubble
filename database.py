@@ -60,16 +60,70 @@ def hash_password(password: str) -> str:
 
 VOLUNTEER_HELP_CATEGORIES = [
     "Tutoring & Mentoring",
-    "Senior Companion & Tech Help",
-    "Food & Supply Delivery",
     "Mental Health & Peer Support",
     "Career & Resume Coaching",
+    "Event & Cleanup Crew",
+    "Food & Supply Delivery",
+    "Senior Companion & Tech Help",
     "Home & Yard Assistance",
     "Translation & Navigation",
-    "Event & Cleanup Crew",
     "Legal / Financial Guidance",
     "Other",
 ]
+
+CANONICAL_SPACE_THEMES = (
+    "Inspiring Stories",
+    "Wellbeing & Care",
+    "Skills & Learning",
+    "Community & Action",
+)
+
+LEGACY_SPACE_THEME_MAP = {
+    "inspiring stories": "Inspiring Stories",
+    "inspiring story": "Inspiring Stories",
+    "inspiring stories & wisdom": "Inspiring Stories",
+    "wellbeing & care": "Wellbeing & Care",
+    "mental health": "Wellbeing & Care",
+    "mental health & peer listening": "Wellbeing & Care",
+    "wellness": "Wellbeing & Care",
+    "mindfulness": "Wellbeing & Care",
+    "community resources": "Wellbeing & Care",
+    "skills & learning": "Skills & Learning",
+    "education": "Skills & Learning",
+    "educational": "Skills & Learning",
+    "education & skill building": "Skills & Learning",
+    "community & action": "Community & Action",
+    "general": "Community & Action",
+    "general & mutual aid": "Community & Action",
+    "events": "Community & Action",
+    "upcoming community events": "Community & Action",
+    "resources": "Community & Action",
+    "general community resources": "Community & Action",
+}
+
+
+def normalize_space_themes(raw_themes) -> list:
+    """Map legacy/freeform Space theme tags onto the 4 canonical filter themes."""
+    if isinstance(raw_themes, str):
+        try:
+            parsed = json.loads(raw_themes) if raw_themes.strip() else []
+        except Exception:
+            parsed = [t.strip() for t in raw_themes.split(",") if t.strip()]
+    elif isinstance(raw_themes, (list, tuple)):
+        parsed = list(raw_themes)
+    else:
+        parsed = []
+    out = []
+    for t in parsed:
+        key = str(t or "").strip().lower()
+        if not key:
+            continue
+        mapped = LEGACY_SPACE_THEME_MAP.get(key)
+        if mapped and mapped not in out:
+            out.append(mapped)
+    if not out:
+        out = ["Community & Action"]
+    return out
 
 DEMO_PERSONA_EMAILS = (
     "maya@gooddeeds.space",
@@ -1296,6 +1350,8 @@ def init_db():
         email_verified INTEGER DEFAULT 0,
         email_prefs TEXT NULL,
         unsubscribe_token TEXT NULL,
+        show_verified_hours_badge INTEGER DEFAULT 1,
+        service_hours_share_token TEXT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
     """)
@@ -1325,6 +1381,14 @@ def init_db():
         pass
     try:
         cursor.execute("ALTER TABLE users ADD COLUMN unsubscribe_token TEXT")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE users ADD COLUMN show_verified_hours_badge INTEGER DEFAULT 1")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE users ADD COLUMN service_hours_share_token TEXT")
     except Exception:
         pass
 
@@ -1561,13 +1625,49 @@ def init_db():
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS customer_service_inquiries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
+        user_id INTEGER,
+        sender_name TEXT DEFAULT '',
+        sender_email TEXT DEFAULT '',
         subject TEXT NOT NULL,
         message TEXT NOT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     )
     """)
+
+    # Idempotent migration: allow guest customer_service_inquiries (nullable user_id + sender_name/sender_email)
+    try:
+        cursor.execute("PRAGMA table_info(customer_service_inquiries)")
+        csi_info = {row["name"]: dict(row) for row in cursor.fetchall()}
+        if "sender_email" not in csi_info or (csi_info.get("user_id") and csi_info["user_id"].get("notnull") == 1):
+            cursor.execute("""
+                CREATE TABLE customer_service_inquiries_v2 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER,
+                    sender_name TEXT DEFAULT '',
+                    sender_email TEXT DEFAULT '',
+                    subject TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            """)
+            if "sender_email" in csi_info:
+                cursor.execute("""
+                    INSERT INTO customer_service_inquiries_v2 (id, user_id, sender_name, sender_email, subject, message, created_at)
+                    SELECT id, user_id, COALESCE(sender_name, ''), COALESCE(sender_email, ''), subject, message, created_at
+                    FROM customer_service_inquiries
+                """)
+            else:
+                cursor.execute("""
+                    INSERT INTO customer_service_inquiries_v2 (id, user_id, sender_name, sender_email, subject, message, created_at)
+                    SELECT id, user_id, '', '', subject, message, created_at
+                    FROM customer_service_inquiries
+                """)
+            cursor.execute("DROP TABLE customer_service_inquiries")
+            cursor.execute("ALTER TABLE customer_service_inquiries_v2 RENAME TO customer_service_inquiries")
+    except Exception:
+        pass
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS group_invitations (
@@ -1704,6 +1804,32 @@ def init_db():
     """)
 
     cursor.execute("""
+    CREATE TABLE IF NOT EXISTS service_hours (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        group_id INTEGER DEFAULT NULL,
+        event_item_id INTEGER DEFAULT NULL,
+        activity_title TEXT NOT NULL,
+        service_date TEXT NOT NULL,
+        hours REAL NOT NULL,
+        category TEXT DEFAULT 'Community Support',
+        description TEXT DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'SELF_LOGGED',
+        verified_by INTEGER DEFAULT NULL,
+        verified_at DATETIME DEFAULT NULL,
+        verifier_note TEXT DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL,
+        FOREIGN KEY (event_item_id) REFERENCES feed_items(id) ON DELETE SET NULL,
+        FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_service_hours_user ON service_hours(user_id, service_date DESC)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_service_hours_group_status ON service_hours(group_id, status, created_at DESC)")
+
+    cursor.execute("""
     CREATE TABLE IF NOT EXISTS analytics_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         event_type TEXT NOT NULL,
@@ -1725,12 +1851,18 @@ def init_db():
     if cursor.fetchone()["count"] == 0 and is_demo_seed_enabled():
         seed_data(cursor)
 
-    # Idempotently seed initial volunteer listings for demo accounts when demo mode is enabled
+    # Idempotently seed initial volunteer listings & sample service hours for demo accounts when demo mode is enabled
     if is_demo_seed_enabled():
         try:
             cursor.execute("SELECT COUNT(*) as cnt FROM volunteer_profiles")
             if cursor.fetchone()["cnt"] == 0:
                 seed_demo_volunteers(cursor)
+        except Exception:
+            pass
+        try:
+            cursor.execute("SELECT COUNT(*) as cnt FROM service_hours")
+            if cursor.fetchone()["cnt"] == 0:
+                seed_demo_service_hours(cursor)
         except Exception:
             pass
 
@@ -1796,6 +1928,34 @@ def init_db():
             )
         except Exception:
             pass
+
+    # Normalize legacy Space theme tags so every Space matches #group-theme-filter cleanly
+    try:
+        cursor.execute("SELECT id, themes FROM groups")
+        for g_row in cursor.fetchall():
+            raw_t = g_row["themes"]
+            norm_list = normalize_space_themes(raw_t)
+            norm_json = json.dumps(norm_list)
+            if raw_t != norm_json:
+                cursor.execute("UPDATE groups SET themes = ? WHERE id = ?", (norm_json, g_row["id"]))
+    except Exception:
+        pass
+
+    # Fix legacy mislabelled link in Samir Patel demo Kudos (pointed to /#/groups)
+    try:
+        cursor.execute(
+            """
+            UPDATE feed_items
+            SET content = REPLACE(
+                content,
+                '[Open Career Mentorship Repo](https://gooddeeds.space/#/groups)',
+                'Open Career Mentorship materials in the Career Launchpad Space'
+            )
+            WHERE content LIKE '%[Open Career Mentorship Repo](https://gooddeeds.space/#/groups)%'
+            """
+        )
+    except Exception:
+        pass
 
     # Startup re-indexing step for feed_items and group_resources
     try:
@@ -1967,9 +2127,9 @@ def seed_data(cursor):
     cursor.executemany("INSERT INTO users (email, username, password_hash, phone, avatar_url, bio, is_site_admin) VALUES (?, ?, ?, ?, ?, ?, ?)", users)
 
     groups = [
-        ("🌱 Mental Health & Peer Listening", "A safe, confidential space for emotional encouragement, stress reduction, and mental health wellness across all walks of life.", json.dumps(["Mental Health", "Community Resources"]), "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=200&q=80"),
-        ("🎓 Education, Tutoring & Skill Share", "Connecting experienced professionals, students, and retirees for academic tutoring, career advice, and mutual skill exchange.", json.dumps(["Education", "Events"]), "https://images.unsplash.com/photo-1517486808906-6ca8b3f04846?auto=format&fit=crop&w=200&q=80"),
-        ("🤝 Community Action & Mutual Aid", "Local mutual aid network organizing neighborhood cleanups, food pantries, senior center visits, and volunteer assistance.", json.dumps(["General", "Inspiring Stories"]), "https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=200&q=80")
+        ("🌱 Mental Health & Peer Listening", "A safe, confidential space for emotional encouragement, stress reduction, and mental health wellness across all walks of life.", json.dumps(["Wellbeing & Care"]), "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=200&q=80"),
+        ("🎓 Education, Tutoring & Skill Share", "Connecting experienced professionals, students, and retirees for academic tutoring, career advice, and mutual skill exchange.", json.dumps(["Skills & Learning", "Community & Action"]), "https://images.unsplash.com/photo-1517486808906-6ca8b3f04846?auto=format&fit=crop&w=200&q=80"),
+        ("🤝 Community Action & Mutual Aid", "Local mutual aid network organizing neighborhood cleanups, food pantries, senior center visits, and volunteer assistance.", json.dumps(["Community & Action", "Inspiring Stories"]), "https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=200&q=80")
     ]
     cursor.executemany("INSERT INTO groups (name, description, themes, icon_url) VALUES (?, ?, ?, ?)", groups)
 
@@ -2055,6 +2215,84 @@ def seed_data(cursor):
     cursor.executemany("INSERT INTO group_invitations (group_id, sender_id, recipient_username, message, status) VALUES (?, ?, ?, ?, ?)", invites)
 
     seed_demo_volunteers(cursor)
+    seed_demo_service_hours(cursor)
+
+
+def seed_demo_service_hours(cursor):
+    """Idempotently seeds realistic student & volunteer service hours (Verified, Pending, Self-Logged) for demo mode."""
+    def _uid(email_addr):
+        cursor.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", (email_addr,))
+        r = cursor.fetchone()
+        return r["id"] if r else None
+
+    def _gid(name_substr):
+        cursor.execute("SELECT id FROM groups WHERE LOWER(name) LIKE LOWER(?) ORDER BY id ASC LIMIT 1", (f"%{name_substr}%",))
+        r = cursor.fetchone()
+        return r["id"] if r else None
+
+    maya_id = _uid("maya@gooddeeds.space")
+    marcus_id = _uid("marcus@gooddeeds.space")
+    elena_id = _uid("elena@gooddeeds.space")
+    arthur_id = _uid("arthur@gooddeeds.space")
+    chloe_id = _uid("chloe@gooddeeds.space")
+
+    nami_gid = _gid("NAMI Eastside") or _gid("Mental Health")
+    edu_gid = _gid("Education")
+    aid_gid = _gid("Mutual Aid")
+
+    entries = []
+    if maya_id and edu_gid and marcus_id:
+        entries.append((
+            maya_id, edu_gid, "Weekend High School Math & Python Study Lab", "2026-11-08", 3.5,
+            "Tutoring & Mentoring", "Coached 7 students on algebra, Python fundamentals, and AP CS practice problems.",
+            "VERIFIED", marcus_id, "2026-11-09 18:30:00", "Verified attendance and student feedback — thank you Maya!"
+        ))
+    if maya_id and nami_gid and elena_id:
+        entries.append((
+            maya_id, nami_gid, "NAMI Ending the Silence High School Presentation Prep", "2026-11-22", 2.5,
+            "Mental Health & Peer Support", "Prepared bilingual resource handouts and helped set up Q&A stations for students.",
+            "VERIFIED", elena_id, "2026-11-23 15:10:00", "Confirmed with outreach coordinator. Great impact!"
+        ))
+    if maya_id:
+        entries.append((
+            maya_id, None, "Neighborhood Park Trail Litter Cleanup", "2026-12-06", 2.0,
+            "Event & Cleanup Crew", "Collected two bags of recyclables and cleared storm drains along the creek trail.",
+            "SELF_LOGGED", None, None, ""
+        ))
+    if chloe_id and nami_gid:
+        if elena_id:
+            entries.append((
+                chloe_id, nami_gid, "NAMI Youth Ambassador Assembly Co-Facilitation", "2026-11-18", 4.0,
+                "Mental Health & Peer Support", "Co-led two youth mental health awareness sessions for 180 Eastside high schoolers.",
+                "VERIFIED", elena_id, "2026-11-19 16:00:00", "Verified for school community service transcript."
+            ))
+        entries.append((
+            chloe_id, nami_gid, "Student Wellness Resource Table & 988 Card Distribution", "2026-12-14", 2.5,
+            "Mental Health & Peer Support", "Staffed the NAMI Eastside youth table after school and distributed 988 crisis cards.",
+            "PENDING", None, None, ""
+        ))
+    elif arthur_id and edu_gid:
+        entries.append((
+            arthur_id, edu_gid, "Intergenerational History & Essay Review Workshop", "2026-12-12", 2.0,
+            "Tutoring & Mentoring", "Reviewed college personal statements with four local high school seniors.",
+            "PENDING", None, None, ""
+        ))
+    if marcus_id and aid_gid and maya_id:
+        entries.append((
+            marcus_id, aid_gid, "Saturday Food Pantry Truck Unload & Delivery", "2026-11-14", 4.5,
+            "Food & Supply Delivery", "Delivered 18 family grocery boxes across Eastside neighborhoods.",
+            "VERIFIED", maya_id, "2026-11-15 10:15:00", "Confirmed route completion. Huge thank you!"
+        ))
+
+    for row in entries:
+        cursor.execute(
+            """
+            INSERT INTO service_hours
+              (user_id, group_id, activity_title, service_date, hours, category, description, status, verified_by, verified_at, verifier_note)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            row,
+        )
 
 
 def seed_demo_volunteers(cursor):
@@ -2211,7 +2449,7 @@ def get_platform_stats() -> dict:
     cursor.execute("SELECT COUNT(*) as cnt FROM feed_items WHERE item_type = 'KUDOS'")
     acts_of_kindness = cursor.fetchone()["cnt"]
 
-    cursor.execute("SELECT COUNT(*) as cnt FROM users")
+    cursor.execute("SELECT COUNT(*) as cnt FROM users WHERE COALESCE(is_banned, 0) = 0")
     community_members = cursor.fetchone()["cnt"]
 
     cursor.execute("SELECT COUNT(*) as cnt FROM groups")

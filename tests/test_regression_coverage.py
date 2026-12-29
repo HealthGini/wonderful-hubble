@@ -413,7 +413,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             html = f.read()
         self.assertIn('id="mobile-menu-btn"', html)
         self.assertIn('id="mobile-menu"', html)
-        self.assertIn('overflow-x-auto whitespace-nowrap scrollbar-none py-1.5 flex items-center gap-2', html)
+        self.assertIn('flex flex-wrap items-center gap-2', html)
         self.assertIn('max-h-[90vh]', html)
 
     def test_smart_search_in_attached_resource_files(self):
@@ -754,10 +754,10 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(app_js_path, "r", encoding="utf-8") as f:
             js = f.read()
 
-        # 1. Navbar containers preservation and styling upgrades
+        # 1. Navbar containers preservation and styling upgrades (WCAG AA high-contrast amber/orange gradient)
         self.assertIn('id="kudos-hub-container"', html)
         self.assertIn('id="posts-hub-container"', html)
-        self.assertIn('from-amber-500 to-yellow-500', html)
+        self.assertIn('from-amber-700 to-orange-700', html)
         self.assertIn('from-indigo-600 to-violet-600', html)
         self.assertIn('bg-amber-50/90', html)
         self.assertIn('bg-indigo-50/90', html)
@@ -2680,15 +2680,15 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('id="btn-toggle-landing-theme-pills" onclick="toggleLandingThemePillsBar()" class="hidden ', html)
         self.assertIn('id="theme-pills-bar" class="pt-0"', html)
         self.assertIn('id="landing-theme-pills-bar" class="pt-0"', html)
-        self.assertIn('id="feed-type-pills-row" class="overflow-x-auto whitespace-nowrap scrollbar-none py-0 flex items-center gap-2"', html)
-        self.assertIn('id="landing-type-pills-row" class="overflow-x-auto whitespace-nowrap scrollbar-none py-0 flex items-center gap-2"', html)
+        self.assertIn('id="feed-type-pills-row" class="py-0 flex flex-wrap items-center gap-2"', html)
+        self.assertIn('id="landing-type-pills-row" class="py-0 flex flex-wrap items-center gap-2"', html)
         self.assertLess(html.index('id="feed-search-input"'), html.index('id="feed-category-select"'))
         self.assertLess(html.index('id="feed-category-select"'), html.index('id="feed-group-select"'))
         self.assertLess(html.index('id="landing-search-input"'), html.index('id="landing-category-select"'))
         self.assertLess(html.index('id="landing-category-select"'), html.index('id="landing-group-select"'))
-        self.assertIn('id="feed-group-select" onchange="filterByGroup(this.value)" class="px-3 py-3 lg:w-[228px] shrink-0', html)
-        self.assertIn('id="feed-category-select" onchange="filterByCategory(this.value)" class="px-3 py-3 lg:w-40 shrink-0', html)
-        self.assertIn('id="feed-type-select" onchange="filterByType(this.value)" class="px-3 py-3 shrink-0', html)
+        self.assertIn('id="feed-group-select" aria-label="Filter feed by Space" onchange="filterByGroup(this.value)" class="px-3 py-3 lg:w-[228px] shrink-0', html)
+        self.assertIn('id="feed-category-select" aria-label="Filter feed by category" onchange="filterByCategory(this.value)" class="px-3 py-3 lg:w-40 shrink-0', html)
+        self.assertIn('id="feed-type-select" aria-label="Filter feed by Kudos or Posts" onchange="filterByType(this.value)" class="px-3 py-3 shrink-0', html)
 
         # Verify compact search/filter card mode with Why it matched indicators, per-card expand/collapse, and Expand All / Collapse All toggle
         self.assertIn('id="feed-search-results-toolbar"', html)
@@ -3371,7 +3371,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("window.togglePostFullText = togglePostFullText", js)
         self.assertIn("Click here to see the full text ↓", js)
         self.assertIn("Show less ↑", js)
-        self.assertIn("renderFeedCard(data.item, false, { forceExpandContent: true })", js)
+        self.assertIn("renderFeedCard(data.item, false, { forceExpandContent: true, isSinglePage: true })", js)
         self.assertIn(".post-content-collapsed", css)
         self.assertIn("button.post-expand-btn", css)
 
@@ -3417,17 +3417,10 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         ]:
             self.assertIn(elem_id, html)
 
-        # Chat mode header should not show redundant scope dropdown or stuck "Switch to Ask in Chat" label
+        # Chat mode header should not show redundant scope dropdown, stuck "Switch to Ask in Chat" label, or "Try asking:" chip bar
         self.assertNotIn('id="feed-chat-scope-select"', html)
         self.assertIn('helperLabel.classList.remove("sm:inline")', js)
-        for chip_label in (
-            "📅 What upcoming events are scheduled?",
-            "🧠 Are there any mental health classes or wellness resources?",
-            "⚖️ What legal, financial, or mutual aid resources are available?",
-            "🌟 Show recent community Kudos",
-            "👥 Which Community Spaces can I join?",
-        ):
-            self.assertIn(chip_label, html)
+        self.assertNotIn("Try asking:", html)
 
         # 2. JS state & window bindings check (TDZ-safe)
         init_idx = js.find("async function initApp()")
@@ -3634,7 +3627,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             self.assertEqual(status, 200)
             self.assertTrue(body.get("success"))
             templates = body.get("templates", [])
-            self.assertEqual(len(templates), 22)
+            self.assertEqual(len(templates), 24)
 
             expected_keys = {
                 "welcome", "email_verification", "password_reset", "security_alert",
@@ -3642,6 +3635,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
                 "kudos_received", "comment_received", "space_announcement",
                 "space_chat_mention", "space_chat_broadcast", "space_chat_activity", "weekly_digest",
                 "space_role_updated", "space_member_removed",
+                "service_hours_submitted_admin", "service_hours_reviewed",
                 "support_confirmation", "support_admin_alert", "content_report_alert", "moderation_action",
                 "supporter_receipt", "org_onboarding",
             }
@@ -6783,6 +6777,595 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("Preview &amp; Publish →", composer_html)
         self.assertIn("whitespace-nowrap shrink-0", composer_html)
         self.assertNotIn("Preview &amp; Verify Before Publishing", composer_html)
+
+    def test_external_review_batches_1_2_3_fixes(self):
+        """
+        End-to-end regression coverage for all Batch 1, 2, and 3 external review fixes:
+        - Batch 1: Mobile header overflow & guest drawer (#1), 0-volunteer fallback CTA (#2),
+          past-event filtering & highlight diversity (#3, #15), full Terms/Privacy/13+ signup (#5),
+          public logged-out Contact Us with validation & honeypot (#7), canonical Space themes (#19),
+          logged-out Space chat prompt hiding broadcast toggle (#21).
+        - Batch 2: WCAG AA orange button contrast (#9), select aria-labels & modal label for= (#10),
+          heading hierarchy & per-page document.title (#11), darker meta text & tap targets (#12),
+          dynamic aria-expanded on mobile & dropdown menus (#13).
+        - Batch 3: Mixed-age copy (#4), Samir Kudos link fix (#8), tone polish (#14),
+          dropdown close on route change (#17), relative timestamps (#18),
+          context-aware volunteer empty state (#22), 404 view (#23), wrapping filter pills (#24),
+          stray period CSS fix, example.com signup placeholder, and items-start homepage grid (#25).
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+        with open(os.path.join(base_dir, "static", "style.css"), "r", encoding="utf-8") as f:
+            css = f.read()
+
+        # #1 Mobile header + guest mobile actions + overflow-x clip
+        self.assertIn('id="mobile-guest-actions"', html)
+        self.assertIn("overflow-x: clip;", css)
+
+        # #2 Hide "0 Volunteers Ready" when count is 0
+        self.assertIn('id="stat-active-volunteers-wrap"', html)
+        self.assertIn('Become a Volunteer →', js)
+
+        # #3 & #15 Backend exclude_past_events=1 and diversify=1 on GET /api/feed
+        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
+        conn = self.database.get_db()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO feed_items (item_type, author_id, title, content, theme, post_subtype, event_date, category)
+            VALUES ('POST', 1, 'Expired Past Community Event', 'This event happened in the past.', 'Community & Action', 'EVENT', '2020-01-15', 'General Community')
+            """
+        )
+        past_id = cur.lastrowid
+        conn.commit()
+        conn.close()
+
+        st_future, _, future_body = self.make_request(
+            "POST",
+            "/api/posts",
+            headers=maya_hdr,
+            body={
+                "title": "Upcoming Youth STEM Hackathon",
+                "content": "Open to high school and college builders.",
+                "post_subtype": "EVENT",
+                "event_date": "2099-05-20",
+                "category": "Youth & Mentorship",
+            },
+        )
+        self.assertEqual(st_future, 201)
+        future_id = future_body["item"]["id"]
+
+        st_hl, _, hl_body = self.make_request("GET", "/api/feed?sort=smart&exclude_past_events=1&diversify=1")
+        self.assertEqual(st_hl, 200)
+        hl_ids = [it["id"] for it in hl_body["feed"]]
+        self.assertNotIn(past_id, hl_ids)
+        self.assertIn(future_id, hl_ids)
+        self.assertIn("exclude_past_events=1&diversify=1", js)
+
+        # #4 Mixed-age generic copy (Senior Support remains a category option, not generic copy)
+        self.assertNotIn("senior tech help", html)
+        self.assertNotIn("Search skills, tutoring, senior help", html)
+        self.assertNotIn("wellness, tutoring, senior support", html)
+        self.assertIn("Senior Support", html)
+
+        # #5 Full Terms, Privacy Policy, and 13+ minimum age check
+        self.assertIn('id="modal-privacy"', html)
+        self.assertIn("1. Eligibility &amp; Minimum Age (13+)", html)
+        self.assertIn('id="sup-age-terms-chk"', html)
+        st_age, _, _ = self.make_request(
+            "POST",
+            "/api/auth/signup",
+            body={"email": "kid@example.com", "username": "KidUser", "password": "password123", "age_confirmed": False},
+        )
+        self.assertEqual(st_age, 400)
+
+        # #7 Public Contact Us works without authentication (validates email, honors honeypot, logs admin alert)
+        self.assertNotIn("Please log in to contact customer service.", js)
+        self.assertIn('id="supp-guest-fields"', html)
+        self.assertIn("mailto:support@gooddeeds.space", html)
+        st_guest_bad, _, _ = self.make_request(
+            "POST",
+            "/api/support",
+            body={"subject": "Press inquiry", "message": "Hello from local paper", "sender_email": "not-an-email"},
+        )
+        self.assertEqual(st_guest_bad, 400)
+
+        st_guest_ok, _, guest_res = self.make_request(
+            "POST",
+            "/api/support",
+            body={
+                "sender_name": "Alex Reporter",
+                "sender_email": "alex.reporter@example.com",
+                "subject": "Community Story Inquiry",
+                "message": "Would love to interview you about GoodDeeds.space.",
+            },
+        )
+        self.assertEqual(st_guest_ok, 200)
+        self.assertTrue(guest_res.get("success"))
+
+        st_admin_sup, _, admin_sup = self.make_request("GET", "/api/support", headers=maya_hdr)
+        self.assertEqual(st_admin_sup, 200)
+        self.assertTrue(any(r["email"] == "alex.reporter@example.com" and r["username"] == "Alex Reporter" for r in admin_sup["inquiries"]))
+
+        # #8 Samir Patel seed link no longer points to /#/groups
+        with open(os.path.join(base_dir, "scripts", "seed_demo_showcase.py"), "r", encoding="utf-8") as f:
+            seed_py = f.read()
+        self.assertNotIn("[Open Career Mentorship Repo](https://gooddeeds.space/#/groups)", seed_py)
+
+        # #9 Orange CTA buttons meet WCAG AA contrast (amber-700/orange-700, no amber-500/orange-500 white CTAs)
+        self.assertNotIn("from-amber-500 to-orange-500", html)
+        self.assertNotIn("from-amber-500 to-yellow-500", html)
+        self.assertIn("from-amber-700 to-orange-700", html)
+
+        # #10 Accessible labels on filter dropdowns & login inputs
+        for attr in (
+            'id="landing-category-select" aria-label=',
+            'id="landing-group-select" aria-label=',
+            'id="landing-type-select" aria-label=',
+            'id="feed-category-select" aria-label=',
+            'id="feed-group-select" aria-label=',
+            'id="feed-type-select" aria-label=',
+            'id="group-theme-filter" aria-label=',
+            'for="login-email"',
+            'for="login-pw"',
+            'for="supp-email"',
+        ):
+            self.assertIn(attr, html)
+
+        # #11 Heading order (Feed has H1, cards use H2) & dynamic per-page document.title
+        self.assertIn('<h1 class="text-2xl font-black text-stone-900 tracking-tight">Promote Goodness Today</h1>', html)
+        self.assertIn("function setPageTitle(", js)
+        self.assertIn("document.title =", js)
+        self.assertIn("isSinglePage: true", js)
+
+        # #12 Darker meta text & accessible tap height class
+        self.assertIn(".gd-meta-link", css)
+        self.assertNotIn('<span class="font-medium text-stone-400">Posted in</span>', js)
+
+        # #13 Dynamic aria-expanded on mobile menu & Spaces dropdown
+        self.assertIn('id="mobile-menu-btn" type="button" onclick="toggleMobileMenu()"', html)
+        self.assertIn('aria-expanded="false" aria-controls="mobile-menu"', html)
+        self.assertIn('id="spaces-menu-btn"', html)
+        self.assertIn('btn.setAttribute("aria-expanded"', js)
+
+        # #14 Tone polish
+        self.assertNotIn("Short Warm Bio", html)
+        self.assertNotIn("Loading celebration...", js)
+        self.assertNotIn("become the best version of yourself", html.lower())
+
+        # #17 Close dropdowns on route change
+        self.assertIn("function closeAllHeaderDropdowns()", js)
+        self.assertIn("closeAllHeaderDropdowns();\n  hideAllViews();", js)
+
+        # #18 Human-friendly relative timestamps
+        self.assertIn("function formatRelativeTimestamp(", js)
+        self.assertIn("function renderFormattedTimeTag(", js)
+
+        # #19 Canonical Space themes match #group-theme-filter
+        st_g, _, g_body = self.make_request("GET", "/api/groups")
+        self.assertEqual(st_g, 200)
+        canonical_set = {"Inspiring Stories", "Wellbeing & Care", "Skills & Learning", "Community & Action"}
+        for grp in g_body["groups"]:
+            self.assertTrue(len(grp["themes"]) >= 1)
+            for t in grp["themes"]:
+                self.assertIn(t, canonical_set, f"Non-canonical Space theme {t!r} on {grp['name']}")
+
+        # #21 Logged-out Space chat prompt hides message composer & broadcast toggle
+        self.assertIn('id="group-chat-guest-prompt"', html)
+        self.assertIn('id="group-chat-form"', html)
+        self.assertIn("function syncSpaceChatAuthUI()", js)
+
+        # #22 Context-aware Volunteer empty state
+        self.assertIn("No Volunteers Listed Yet", js)
+        self.assertIn("hasActiveFilter ?", js)
+
+        # #23 Friendly 404 page for unknown routes
+        self.assertIn('id="view-not-found"', html)
+        self.assertIn('showView("view-not-found")', js)
+
+        # #24 Filter chips wrap cleanly on narrow screens
+        self.assertIn('id="landing-type-pills-row" class="py-0 flex flex-wrap items-center gap-2"', html)
+        self.assertIn('id="feed-type-pills-row" class="py-0 flex flex-wrap items-center gap-2"', html)
+
+        # #25 Stray period CSS fix, example.com signup placeholder, items-start grid
+        self.assertIn("button.inline-link-btn", css)
+        self.assertIn('id="sup-email" required placeholder="alex@example.com"', html)
+        self.assertNotIn('placeholder="alex@gooddeeds.space"', html)
+        self.assertIn('id="landing-public-feed-preview" class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start"', html)
+
+    def test_service_hours_logging_verification_export_and_counselor_link(self):
+        """
+        Comprehensive regression test for #16 Community Service Hours Logging:
+        1. Hybrid logging: Space-linked entries start as PENDING & notify Space Admins;
+           independent entries (group_id=None) save as SELF_LOGGED.
+        2. Input validation: blocks future dates and hours outside [0.25, 24].
+        3. Anti-fraud & RBAC: blocks self-verification (even for Site/Space Admins -> 403),
+           blocks non-admin reviewers (403), and allows Space Admin verification (200 -> VERIFIED)
+           with email + in-app notification to the member.
+        4. Immutability & Resubmission: VERIFIED entries cannot be edited (403);
+           DECLINED entries can be edited and automatically reset to PENDING for re-review.
+        5. Privacy & Profile Badge: detailed logs remain private; opt-in toggle hides/shows
+           verified_hours on GET /api/users/<id> for other viewers.
+        6. Counselor Share Link: POST /api/service-hours/share-token -> public GET
+           /api/service-hours/verify/<token> returns ONLY VERIFIED rows and never exposes
+           email, PENDING, DECLINED, or SELF_LOGGED rows; DELETE revokes -> 404.
+        7. CSV Export: GET /api/service-hours/export neutralizes spreadsheet formulas.
+        8. Analytics privacy: /verify-hours/<token> routes are redacted to /verify-hours/:token.
+        9. Frontend UI elements, routes, Space tab, Profile badge, modals, and @media print exist.
+        """
+        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))       # Site Admin & Space Admin
+        elena_hdr = self.get_auth_headers(self.get_token("elena@gooddeeds.space"))     # Space Admin for Wellness/NAMI
+        arthur_hdr = self.get_auth_headers(self.get_token("arthur@gooddeeds.space"))   # Regular member
+        marcus_hdr = self.get_auth_headers(self.get_token("marcus@gooddeeds.space"))   # Regular member
+
+        # 1. Seeded demo hours exist & unauthenticated access to private endpoints is blocked
+        st_unauth, _, _ = self.make_request("GET", "/api/service-hours/me")
+        self.assertEqual(st_unauth, 401)
+        st_me, _, me_body = self.make_request("GET", "/api/service-hours/me", headers=maya_hdr)
+        self.assertEqual(st_me, 200)
+        self.assertTrue(me_body.get("success"))
+        self.assertGreater(me_body["summary"]["verified_hours"], 0)
+
+        # 2. Validation: reject future date and out-of-range hours
+        future_date = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
+        st_fut, _, _ = self.make_request(
+            "POST",
+            "/api/service-hours",
+            headers=arthur_hdr,
+            body={
+                "activity_title": "Future shift",
+                "service_date": future_date,
+                "hours": 2,
+            },
+        )
+        self.assertEqual(st_fut, 400)
+
+        st_hrs_bad, _, _ = self.make_request(
+            "POST",
+            "/api/service-hours",
+            headers=arthur_hdr,
+            body={
+                "activity_title": "Too many hours",
+                "service_date": datetime.date.today().isoformat(),
+                "hours": 30,
+            },
+        )
+        self.assertEqual(st_hrs_bad, 400)
+
+        # 3. Independent self-logged entry (group_id=None -> SELF_LOGGED) with formula test title
+        today_str = datetime.date.today().isoformat()
+        st_self, _, self_body = self.make_request(
+            "POST",
+            "/api/service-hours",
+            headers=arthur_hdr,
+            body={
+                "group_id": None,
+                "activity_title": "=SUM(A1:A2) Independent Park Cleanup",
+                "service_date": today_str,
+                "hours": 1.5,
+                "category": "Event & Cleanup Crew",
+                "description": "Picked up litter along Cedar River trail.",
+            },
+        )
+        self.assertEqual(st_self, 201)
+        self.assertEqual(self_body["entry"]["status"], "SELF_LOGGED")
+        self_entry_id = self_body["entry"]["id"]
+
+        # 4. Space-linked entry (group_id=2 -> PENDING)
+        st_space, _, space_body = self.make_request(
+            "POST",
+            "/api/service-hours",
+            headers=arthur_hdr,
+            body={
+                "group_id": 2,
+                "activity_title": "Community Tech Help Desk Shift",
+                "service_date": today_str,
+                "hours": 2.5,
+                "category": "Tutoring & Mentoring",
+                "description": "Assisted 6 neighbors with email security and library eBooks.",
+            },
+        )
+        self.assertEqual(st_space, 201)
+        self.assertEqual(space_body["entry"]["status"], "PENDING")
+        space_entry_id = space_body["entry"]["id"]
+
+        # Group detail reports pending_service_hours_count for Space Admins, 0 for regular members
+        st_g_adm, _, g_adm = self.make_request("GET", "/api/groups/2", headers=maya_hdr)
+        self.assertEqual(st_g_adm, 200)
+        self.assertGreaterEqual(g_adm["group"]["pending_service_hours_count"], 1)
+
+        st_g_reg, _, g_reg = self.make_request("GET", "/api/groups/2", headers=arthur_hdr)
+        self.assertEqual(st_g_reg, 200)
+        self.assertEqual(g_reg["group"]["pending_service_hours_count"], 0)
+
+        # Space queue endpoint restricted to Space Admins / Site Admins
+        st_q_reg, _, _ = self.make_request("GET", "/api/groups/2/service-hours", headers=arthur_hdr)
+        self.assertEqual(st_q_reg, 403)
+        st_q_adm, _, q_adm = self.make_request("GET", "/api/groups/2/service-hours", headers=maya_hdr)
+        self.assertEqual(st_q_adm, 200)
+        self.assertTrue(any(e["id"] == space_entry_id and e["status"] == "PENDING" for e in q_adm["entries"]))
+
+        # 5. Anti-fraud: submitter CANNOT self-verify (even a Site Admin submitting in their own Space)
+        st_maya_sub, _, maya_sub = self.make_request(
+            "POST",
+            "/api/service-hours",
+            headers=maya_hdr,
+            body={
+                "group_id": 2,
+                "activity_title": "Admin Self-Check Entry",
+                "service_date": today_str,
+                "hours": 1.0,
+            },
+        )
+        self.assertEqual(st_maya_sub, 201)
+        st_self_ver, _, err_self_ver = self.make_request(
+            "POST",
+            f"/api/service-hours/{maya_sub['entry']['id']}/review",
+            headers=maya_hdr,
+            body={"action": "verify", "note": "Trying to self-approve"},
+        )
+        self.assertEqual(st_self_ver, 403)
+        self.assertIn("cannot verify your own", err_self_ver.get("error", "").lower())
+
+        # Non-admin Marcus cannot verify Arthur's hours
+        st_non_adm, _, _ = self.make_request(
+            "POST",
+            f"/api/service-hours/{space_entry_id}/review",
+            headers=marcus_hdr,
+            body={"action": "verify"},
+        )
+        self.assertEqual(st_non_adm, 403)
+
+        # 6. Decline -> Edit -> Resubmit -> Verify -> Immutability check
+        st_dec, _, dec_body = self.make_request(
+            "POST",
+            f"/api/service-hours/{space_entry_id}/review",
+            headers=maya_hdr,
+            body={"action": "decline", "note": "Please clarify shift start/end time."},
+        )
+        self.assertEqual(st_dec, 200)
+        self.assertEqual(dec_body["status"], "DECLINED")
+
+        # Editing declined Space entry resets it to PENDING
+        st_edit_resub, _, resub_body = self.make_request(
+            "PUT",
+            f"/api/service-hours/{space_entry_id}",
+            headers=arthur_hdr,
+            body={
+                "group_id": 2,
+                "activity_title": "Community Tech Help Desk Shift (1-3:30 PM)",
+                "service_date": today_str,
+                "hours": 2.5,
+                "description": "1:00 PM - 3:30 PM; helped 6 neighbors.",
+            },
+        )
+        self.assertEqual(st_edit_resub, 200)
+        self.assertEqual(resub_body["entry"]["status"], "PENDING")
+
+        # Maya verifies Arthur's resubmitted hours
+        st_ver, _, ver_body = self.make_request(
+            "POST",
+            f"/api/service-hours/{space_entry_id}/review",
+            headers=maya_hdr,
+            body={"action": "verify", "note": "Confirmed attendance — thank you Arthur!"},
+        )
+        self.assertEqual(st_ver, 200)
+        self.assertEqual(ver_body["status"], "VERIFIED")
+
+        # Verified entry is now immutable (PUT -> 403)
+        st_immut, _, _ = self.make_request(
+            "PUT",
+            f"/api/service-hours/{space_entry_id}",
+            headers=arthur_hdr,
+            body={"hours": 10.0},
+        )
+        self.assertEqual(st_immut, 403)
+
+        # Check email outbox logged both pending alert & reviewed decision email
+        conn = self.database.get_db()
+        sh_mails = conn.execute(
+            "SELECT template_key, recipient_email, subject, body FROM email_outbox WHERE template_key IN ('service_hours_submitted_admin', 'service_hours_reviewed')"
+        ).fetchall()
+        conn.close()
+        tkeys = {r["template_key"] for r in sh_mails}
+        self.assertIn("service_hours_submitted_admin", tkeys)
+        self.assertIn("service_hours_reviewed", tkeys)
+
+        # Space Admin email targeting: non-Site-Admin Space Admin (Marcus_Vance in group 3) receives
+        # email with direct /#/group/3?tab=hours review link; non-admin members do NOT receive it.
+        st_g3, _, g3_body = self.make_request(
+            "POST",
+            "/api/service-hours",
+            headers=arthur_hdr,
+            body={
+                "group_id": 3,
+                "activity_title": "Neighborhood Pantry Packing",
+                "service_date": today_str,
+                "hours": 3.0,
+                "description": "Packed 40 produce boxes for local families.",
+            },
+        )
+        self.assertEqual(st_g3, 201)
+        self.assertEqual(g3_body.get("notified_admins_count"), 1)
+        g3_entry_id = g3_body["entry"]["id"]
+
+        conn = self.database.get_db()
+        g3_mails = conn.execute(
+            """
+            SELECT recipient_email, subject, body
+            FROM email_outbox
+            WHERE template_key = 'service_hours_submitted_admin'
+              AND body LIKE '%Neighborhood Pantry Packing%'
+            ORDER BY id DESC
+            """
+        ).fetchall()
+        conn.close()
+        g3_recips = [r["recipient_email"] for r in g3_mails]
+        self.assertEqual(g3_recips, ["marcus@gooddeeds.space"])
+        self.assertIn("/#/group/3?tab=hours", g3_mails[0]["body"])
+        self.assertNotIn("elena@gooddeeds.space", g3_recips)
+
+        # Updating hours on a PENDING submission also emails the Space Admin with the updated details
+        st_g3_upd, _, g3_upd_body = self.make_request(
+            "PUT",
+            f"/api/service-hours/{g3_entry_id}",
+            headers=arthur_hdr,
+            body={
+                "group_id": 3,
+                "activity_title": "Neighborhood Pantry Packing",
+                "service_date": today_str,
+                "hours": 3.5,
+            },
+        )
+        self.assertEqual(st_g3_upd, 200)
+        self.assertEqual(g3_upd_body.get("notified_admins_count"), 1)
+        conn = self.database.get_db()
+        upd_mail = conn.execute(
+            """
+            SELECT recipient_email, subject, body
+            FROM email_outbox
+            WHERE template_key = 'service_hours_submitted_admin'
+              AND recipient_email = 'marcus@gooddeeds.space'
+            ORDER BY id DESC LIMIT 1
+            """
+        ).fetchone()
+        conn.close()
+        self.assertIn("3.5 hours", upd_mail["subject"])
+        self.assertIn("Updated volunteer hours", upd_mail["subject"])
+
+        # Fallback: when sole Space Admin (Marcus in group 3) logs their own hours, Site Admin (Maya) gets emailed
+        st_sole, _, sole_body = self.make_request(
+            "POST",
+            "/api/service-hours",
+            headers=marcus_hdr,
+            body={
+                "group_id": 3,
+                "activity_title": "Mutual Aid Van Delivery",
+                "service_date": today_str,
+                "hours": 2.0,
+            },
+        )
+        self.assertEqual(st_sole, 201)
+        self.assertGreaterEqual(sole_body.get("notified_admins_count", 0), 1)
+        conn = self.database.get_db()
+        sole_mail = conn.execute(
+            """
+            SELECT recipient_email
+            FROM email_outbox
+            WHERE template_key = 'service_hours_submitted_admin'
+              AND body LIKE '%Mutual Aid Van Delivery%'
+            """
+        ).fetchall()
+        conn.close()
+        sole_recips = {r["recipient_email"] for r in sole_mail}
+        self.assertIn("maya@gooddeeds.space", sole_recips)
+        self.assertNotIn("marcus@gooddeeds.space", sole_recips)
+
+        # Verify both Service Hours templates are registered in the Email Templates Gallery
+        import email_templates as _et
+        gallery_keys = {t["template_key"] for t in _et.get_all_template_previews("https://gooddeeds.space")}
+        self.assertIn("service_hours_submitted_admin", gallery_keys)
+        self.assertIn("service_hours_reviewed", gallery_keys)
+
+        # 7. Profile Badge Privacy Opt-In Toggle
+        st_prof_on, _, prof_on = self.make_request("GET", "/api/users/4", headers=elena_hdr)
+        self.assertEqual(st_prof_on, 200)
+        self.assertTrue(prof_on["service_hours_summary"]["show_badge"])
+        self.assertGreaterEqual(prof_on["service_hours_summary"]["verified_hours"], 2.5)
+
+        st_pref_off, _, _ = self.make_request(
+            "PUT",
+            "/api/service-hours/preferences",
+            headers=arthur_hdr,
+            body={"show_verified_hours_badge": False},
+        )
+        self.assertEqual(st_pref_off, 200)
+
+        st_prof_off, _, prof_off = self.make_request("GET", "/api/users/4", headers=elena_hdr)
+        self.assertEqual(st_prof_off, 200)
+        self.assertFalse(prof_off["service_hours_summary"]["show_badge"])
+        self.assertEqual(prof_off["service_hours_summary"]["verified_hours"], 0.0)
+
+        # 8. Counselor Share Link: public read-only verified-only view & revocation
+        st_tok, _, tok_body = self.make_request("POST", "/api/service-hours/share-token", headers=arthur_hdr, body={})
+        self.assertEqual(st_tok, 200)
+        share_tok = tok_body["share_token"]
+        self.assertGreaterEqual(len(share_tok), 20)
+
+        # Public fetch (no auth header!) returns ONLY VERIFIED rows, never SELF_LOGGED or email
+        st_pub, _, pub_body = self.make_request("GET", f"/api/service-hours/verify/{share_tok}")
+        self.assertEqual(st_pub, 200)
+        self.assertEqual(pub_body["student"]["username"], "Arthur_74")
+        self.assertNotIn("email", pub_body["student"])
+        pub_ids = [e["id"] for e in pub_body["entries"]]
+        self.assertIn(space_entry_id, pub_ids)
+        self.assertNotIn(self_entry_id, pub_ids)
+
+        # Revoke token -> subsequent public fetch returns 404
+        st_rev, _, _ = self.make_request("DELETE", "/api/service-hours/share-token", headers=arthur_hdr)
+        self.assertEqual(st_rev, 200)
+        st_gone, _, _ = self.make_request("GET", f"/api/service-hours/verify/{share_tok}")
+        self.assertEqual(st_gone, 404)
+
+        # 9. CSV Export with formula injection neutralization
+        st_csv, csv_hdrs, csv_text = self.handlers.handle_api_request(
+            "GET", "/api/service-hours/export", arthur_hdr, b""
+        )
+        self.assertEqual(st_csv, 200)
+        self.assertIn("text/csv", csv_hdrs.get("Content-Type", ""))
+        self.assertIn("Date,Status,Hours,Space / Organization,Activity", csv_text)
+        self.assertIn("'=SUM(A1:A2) Independent Park Cleanup", csv_text)
+        self.assertIn("Community Tech Help Desk Shift", csv_text)
+
+        # 10. Analytics route sanitizer redacts share token
+        self.assertEqual(
+            self.handlers.sanitize_metrics_route(f"/verify-hours/{share_tok}"),
+            "/verify-hours/:token",
+        )
+
+        # 11. Frontend HTML, JS, and CSS coverage
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+        with open(os.path.join(base_dir, "static", "style.css"), "r", encoding="utf-8") as f:
+            css = f.read()
+
+        for elem_id in (
+            'id="nav-service-hours-link"',
+            'id="mobile-nav-service-hours-link"',
+            'id="view-service-hours"',
+            'id="view-verify-hours"',
+            'id="modal-service-hours"',
+            'id="modal-review-service-hours"',
+            'id="gtab-hours"',
+            'id="gtab-hours-badge"',
+            'id="gcontent-hours"',
+            'id="prof-service-hours-badge"',
+            'id="sh-show-badge-toggle"',
+            'id="sh-share-link-box"',
+        ):
+            self.assertIn(elem_id, html)
+        for fn_sig in (
+            "async function loadMyServiceHours()",
+            "async function openLogServiceHoursModal(",
+            "async function handleServiceHoursSubmit(",
+            "async function loadGroupServiceHours(",
+            "async function loadPublicVerifyHours(",
+            "window.exportServiceHoursCsv = exportServiceHoursCsv",
+            "window.printServiceHoursTranscript = printServiceHoursTranscript",
+        ):
+            self.assertIn(fn_sig, js)
+        self.assertIn("@media print", css)
+        # Ensure Space detail header stacks action bar cleanly below full-width description
+        self.assertIn('id="group-detail-header" class="bg-white p-6 sm:p-8 rounded-3xl border-2 border-stone-200 shadow-sm flex flex-col gap-5"', html)
+        self.assertIn("whitespace-nowrap shrink-0\">Space Admin</span>", js)
+
+
 
 
 
