@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="Community Space Icon">
+  <defs>
+    <linearGradient id="sg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="160" height="160" rx="34" fill="url(#sg)"/>
+  <path d="M80 34c-25 0-46 20-46 46s21 46 46 46 46-20 46-46-21-46-46-46zm0 16c17 0 30 13 30 30s-13 30-30 30-30-13-30-30 13-30 30-30z" fill="#eff6ff" fill-opacity="0.35"/><path d="M80 54c-14 0-26 12-26 26s12 26 26 26 26-12 26-26-12-26-26-26zm-4 38L62 78l6-6 8 8 18-18 6 6-24 24z" fill="#eff6ff"/>
+</svg>

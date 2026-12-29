@@ -59,6 +59,8 @@ services:
         value: "1"
       - key: PBKDF2_ITERATIONS
         value: "600000"
+      - key: ANALYTICS_SALT
+        generateValue: true
       # Optional: set PUBLIC_BASE_URL=https://gooddeeds.space once custom domain DNS is live
       # (until set, GoodDeeds.space automatically uses RENDER_EXTERNAL_URL / request Host):
       - key: PUBLIC_BASE_URL

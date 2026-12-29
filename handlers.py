@@ -15,6 +15,7 @@ import uuid
 import hashlib
 import secrets
 import datetime
+import ipaddress
 import sqlite3
 import smtplib
 import ssl
@@ -50,6 +51,7 @@ from email_templates import (
     build_welcome_email,
     build_email_verification_email,
     build_signup_otp_email,
+    build_existing_account_signup_attempt_email,
     build_password_reset_email,
     build_security_alert_email,
     build_site_invitation_email,
@@ -187,22 +189,53 @@ def validate_safe_attachment_urls(resource_url) -> tuple:
     return True, None
 
 
+def _is_trusted_proxy_ip(peer_ip: str) -> bool:
+    """
+    Returns True only for verified local/private reverse-proxy peer IPs:
+    explicit _TRUSTED_PROXY_IPS or RFC 1918 / RFC 4193 / loopback / link-local
+    (e.g. 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, ::1).
+    Never trusts public 172.0.0.0–172.15.255.255 or 172.32.0.0+ addresses.
+    """
+    if not peer_ip:
+        return True
+    if peer_ip in _TRUSTED_PROXY_IPS:
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(peer_ip)
+        return bool(ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local)
+    except ValueError:
+        return False
+
+
+def sanitize_avatar_or_icon_url(raw_url: str, default_url: str = "/assets/avatars/avatar-1.svg") -> str:
+    """Validates self-hosted /assets/ paths, uploaded raster data URIs (no SVG), or https URLs."""
+    s = str(raw_url or "").strip()
+    if not s:
+        return default_url
+    if s.startswith("/assets/") and ".." not in s and "\x00" not in s:
+        return s
+    low = s.lower()
+    if low.startswith("data:image/"):
+        header_part = low.split(",", 1)[0]
+        mime_only = header_part[5:].split(";", 1)[0].strip()
+        if mime_only in ("image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif") and len(s) <= 360_000:
+            return s
+        return default_url
+    if low.startswith("https://") or low.startswith("http://"):
+        return s
+    return default_url
+
+
 def get_client_ip(headers):
     """
     Extracts client IP address defensively:
     - Uses verified TCP peer IP (X-GoodDeeds-Peer-IP) when present.
-    - Only trusts X-Forwarded-For / X-Real-IP when arriving from a local/cloud reverse proxy,
+    - Only trusts X-Forwarded-For / X-Real-IP when arriving from a verified private/loopback reverse proxy,
       selecting the rightmost proxy-appended IP rather than spoofable leftmost entries.
     """
     if hasattr(headers, "get"):
         peer_ip = (headers.get("X-GoodDeeds-Peer-IP") or headers.get("x-gooddeeds-peer-ip") or "").strip()
-        is_proxied = (
-            not peer_ip
-            or peer_ip in _TRUSTED_PROXY_IPS
-            or peer_ip.startswith("10.")
-            or peer_ip.startswith("172.")
-            or peer_ip.startswith("192.168.")
-        )
+        is_proxied = _is_trusted_proxy_ip(peer_ip)
         if is_proxied:
             xff = headers.get("X-Forwarded-For") or headers.get("x-forwarded-for")
             if xff:
@@ -380,7 +413,7 @@ def is_secure_request(headers) -> bool:
         return True
 
     host_only = _get_header_ci(headers, "Host").split(":")[0].lower()
-    is_local_host = host_only in ("localhost", "127.0.0.1", "::1") or host_only.endswith(".googlers.com")
+    is_local_host = host_only in ("localhost", "127.0.0.1", "::1")
     if not is_local_host and (
         (os.environ.get("RENDER") or "").strip().lower() in ("1", "true", "yes")
         or (os.environ.get("RENDER_EXTERNAL_URL") or "").strip().lower().startswith("https://")
@@ -1897,6 +1930,49 @@ ANALYTICS_EVENT_LABELS = {
 }
 
 _analytics_write_counter = 0
+_analytics_salt_cache = {}
+_analytics_salt_lock = threading.Lock()
+
+
+def get_analytics_salt() -> str:
+    """
+    Returns the cryptographic salt for daily visitor hashing:
+    1. Uses explicit ANALYTICS_SALT env var when configured (recommended in production).
+    2. Otherwise loads or atomically generates a unique per-instance 256-bit random salt
+       persisted in SQLite `app_config` (never falls back to a public repo-hardcoded string).
+    """
+    env_salt = (os.environ.get("ANALYTICS_SALT") or "").strip()
+    if env_salt:
+        return env_salt
+    import database as _db_mod
+    db_key = str(getattr(_db_mod, "DB_PATH", "default"))
+    with _analytics_salt_lock:
+        cached = _analytics_salt_cache.get(db_key)
+        if cached:
+            return cached
+        try:
+            conn = get_db()
+            cursor = conn.cursor()
+            cursor.execute("SELECT value FROM app_config WHERE key = 'analytics_salt'")
+            row = cursor.fetchone()
+            if row and row["value"]:
+                salt_val = str(row["value"]).strip()
+            else:
+                salt_val = secrets.token_hex(32)
+                cursor.execute(
+                    "INSERT OR IGNORE INTO app_config (key, value) VALUES ('analytics_salt', ?)",
+                    (salt_val,),
+                )
+                conn.commit()
+                cursor.execute("SELECT value FROM app_config WHERE key = 'analytics_salt'")
+                row2 = cursor.fetchone()
+                if row2 and row2["value"]:
+                    salt_val = str(row2["value"]).strip()
+            conn.close()
+        except Exception:
+            salt_val = secrets.token_hex(32)
+        _analytics_salt_cache[db_key] = salt_val
+        return salt_val
 
 
 def compute_daily_visitor_hash(headers) -> str:
@@ -1905,7 +1981,7 @@ def compute_daily_visitor_hash(headers) -> str:
     Raw client IP addresses and full User-Agent strings are NEVER persisted.
     """
     day_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-    salt = (os.environ.get("ANALYTICS_SALT") or "gooddeeds-first-party-daily-salt-v1").strip()
+    salt = get_analytics_salt()
     client_ip = get_client_ip(headers)
     ua = _get_header_ci(headers, "User-Agent")[:120]
     digest = hashlib.sha256(f"{day_str}|{salt}|{client_ip}|{ua}".encode("utf-8", errors="ignore")).hexdigest()
@@ -1960,7 +2036,7 @@ def sanitize_referrer_domain(raw_referrer: str, host_hdr: str = "") -> str:
     own_host = (host_hdr or "").split(":")[0].strip().lower()
     if own_host.startswith("www."):
         own_host = own_host[4:]
-    if host in ("localhost", "127.0.0.1", "gooddeeds.space", own_host) or host.endswith(".googlers.com"):
+    if host in ("localhost", "127.0.0.1", "gooddeeds.space", own_host):
         return "direct"
     host = re.sub(r"[^a-z0-9.-]", "", host)
     return host[:80] or "direct"
@@ -2194,14 +2270,18 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         if host_hdr:
             allowed_hosts_env = os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1,gooddeeds.space,www.gooddeeds.space")
-            allowed_hosts = [h.strip().lower() for h in allowed_hosts_env.split(",") if h.strip()]
+            allowed_hosts = {h.strip().lower() for h in allowed_hosts_env.split(",") if h.strip()}
             render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip().lower()
             if render_host:
-                allowed_hosts.append(render_host)
+                allowed_hosts.add(render_host)
+            for env_url_key in ("RENDER_EXTERNAL_URL", "PUBLIC_BASE_URL"):
+                raw_env_url = (os.environ.get(env_url_key) or "").strip()
+                if raw_env_url:
+                    parsed_env_host = (urlparse(raw_env_url).hostname or "").strip().lower()
+                    if parsed_env_host:
+                        allowed_hosts.add(parsed_env_host)
             host_only = host_hdr.split(":")[0].lower()
-            trusted_suffixes = (".onrender.com", ".googlers.com", ".run.app", ".fly.dev", ".railway.app", ".herokuapp.com", ".vercel.app")
-            is_trusted_suffix = any(host_only.endswith(sfx) for sfx in trusted_suffixes)
-            if "*" not in allowed_hosts and host_only not in allowed_hosts and not is_trusted_suffix:
+            if "*" not in allowed_hosts and host_only not in allowed_hosts:
                 return error_response("Bad Request: Invalid or untrusted Host header.", 400)
 
             # RFC 8058 One-Click Unsubscribe POSTs arrive server-to-server from Gmail/Yahoo
@@ -2589,11 +2669,31 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         conn = get_db()
         cursor = conn.cursor()
+        generic_otp_msg = (
+            f"If {email} is eligible for a new account, we sent a 6-digit verification code. "
+            "Already have an account? Check your inbox for a sign-in reminder or log in instead."
+        )
         try:
-            cursor.execute("SELECT id FROM users WHERE LOWER(email) = LOWER(?)", (email,))
-            if cursor.fetchone():
+            cursor.execute("SELECT id, username, COALESCE(is_banned, 0) as is_banned FROM users WHERE LOWER(email) = LOWER(?)", (email,))
+            existing_email_row = cursor.fetchone()
+            if existing_email_row:
+                existing_uname = existing_email_row["username"]
+                existing_banned = int(existing_email_row["is_banned"] or 0) == 1
                 conn.close()
-                return error_response("An account with this email address already exists.", 400)
+                # Anti-enumeration: never reveal whether an email is already registered.
+                # Privately send a sign-in reminder to the existing owner and return the same 200 shape.
+                if not existing_banned:
+                    dispatch_email_template(
+                        email,
+                        build_existing_account_signup_attempt_email(existing_uname, base_url),
+                    )
+                return json_response({
+                    "success": True,
+                    "otp_sent": True,
+                    "email": email,
+                    "expires_in_minutes": 10,
+                    "message": generic_otp_msg,
+                })
 
             cursor.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,))
             if cursor.fetchone():
@@ -2626,7 +2726,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                 "otp_sent": True,
                 "email": email,
                 "expires_in_minutes": 10,
-                "message": f"We sent a 6-digit verification code to {email}.",
+                "message": generic_otp_msg,
             })
         except Exception as e:
             print(f"⚠️ Signup OTP send failed: {e}")
@@ -2643,7 +2743,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         username = body.get("username", "").strip()
         password = body.get("password", "")
         phone = body.get("phone", "").strip()
-        avatar_url = body.get("avatar_url", "").strip() or "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80"
+        avatar_url = sanitize_avatar_or_icon_url(body.get("avatar_url", ""), "/assets/avatars/avatar-1.svg")
         bio = body.get("bio", "").strip()
         otp_code = str(body.get("otp_code") or body.get("otp") or "").strip()
         require_otp = bool(body.get("require_otp")) or bool(otp_code) or (os.environ.get("ALLOW_UNVERIFIED_TEST_SIGNUP") != "1")
@@ -2763,11 +2863,10 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         except sqlite3.IntegrityError as e:
             conn.close()
             err_str = str(e).lower()
-            if "email" in err_str:
-                return error_response("An account with this email address already exists.")
-            elif "username" in err_str:
+            if "username" in err_str:
                 return error_response("This username is already taken. Please choose another.")
-            return error_response("An account with these credentials already exists.")
+            # Anti-enumeration: do not confirm whether an email address is already registered
+            return error_response("Unable to complete registration with these details. If you already have an account, please log in or reset your password.")
         except Exception as e:
             print(f"⚠️ Signup failed: {e}", file=sys.stderr)
             conn.close()
@@ -3349,7 +3448,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
     if path_only == "/api/users/profile" and method == "PUT":
         if not user:
             return error_response("Login required", 401)
-        avatar_url = body.get("avatar_url", user["avatar_url"]).strip()
+        avatar_url = sanitize_avatar_or_icon_url(body.get("avatar_url", user["avatar_url"]), user["avatar_url"] or "/assets/avatars/avatar-1.svg")
         bio = body.get("bio", user["bio"]).strip()
         password = body.get("password", "")
         raw_prefs_update = body.get("email_prefs")
@@ -4527,7 +4626,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         name = body.get("name", "").strip()
         description = body.get("description", "").strip()
         themes = body.get("themes", [])
-        icon_url = body.get("icon_url", "").strip() or "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=200&q=80"
+        icon_url = sanitize_avatar_or_icon_url(body.get("icon_url", ""), "/assets/spaces/space-wellness.svg")
 
         if not name:
             return error_response("Group name is required.")
@@ -4774,9 +4873,9 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         raw_icon = body.get("icon_url")
         if raw_icon is not None:
-            new_icon = str(raw_icon).strip() or existing.get("icon_url") or "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=200&q=80"
+            new_icon = sanitize_avatar_or_icon_url(raw_icon, existing.get("icon_url") or "/assets/spaces/space-wellness.svg")
         else:
-            new_icon = existing.get("icon_url") or "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=200&q=80"
+            new_icon = existing.get("icon_url") or "/assets/spaces/space-wellness.svg"
 
         raw_themes = body.get("themes")
         raw_single_theme = body.get("theme")
@@ -5963,27 +6062,40 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         return json_response({"inquiries": rows, "support": rows})
 
     # ================== VOLUNTEER DIRECTORY & CONNECTIONS ==================
-    def _serialize_volunteer_row(r, cursor):
+    def _serialize_volunteer_row(r, cursor, include_private_fields=False):
         try:
             cats = json.loads(r["help_categories"] or "[]")
             if not isinstance(cats, list):
                 cats = []
         except Exception:
             cats = []
-        cursor.execute("""
-            SELECT g.id, g.name
-            FROM group_members gm
-            JOIN groups g ON gm.group_id = g.id
-            WHERE gm.user_id = ?
-            ORDER BY g.name ASC
-        """, (r["user_id"],))
-        sp_list = [dict(g) for g in cursor.fetchall()]
+        try:
+            raw_listed = r["listed_space_ids"] if "listed_space_ids" in r.keys() else "[]"
+            parsed_listed = json.loads(raw_listed or "[]")
+            listed_ids = [int(x) for x in parsed_listed if str(x).isdigit()] if isinstance(parsed_listed, list) else []
+        except Exception:
+            listed_ids = []
+
+        # Privacy protection: NEVER expose all Space memberships (e.g., Lifewire, NAMI, Medical Help).
+        # Only display Spaces the volunteer explicitly opted into listing AND currently belongs to.
+        sp_list = []
+        if listed_ids:
+            placeholders = ",".join("?" for _ in listed_ids)
+            cursor.execute(f"""
+                SELECT g.id, g.name
+                FROM group_members gm
+                JOIN groups g ON gm.group_id = g.id
+                WHERE gm.user_id = ? AND gm.group_id IN ({placeholders})
+                ORDER BY g.name ASC
+            """, (r["user_id"], *listed_ids))
+            sp_list = [dict(g) for g in cursor.fetchall()]
+
         cursor.execute(
             "SELECT COUNT(*) as cnt FROM feed_items WHERE recipient_id = ? AND item_type = 'KUDOS'",
             (r["user_id"],),
         )
         k_cnt = cursor.fetchone()["cnt"]
-        return {
+        result = {
             "user_id": r["user_id"],
             "username": r["username"],
             "avatar_url": r["avatar_url"],
@@ -6001,8 +6113,14 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             "spaces": sp_list,
             "updated_at": r["updated_at"],
         }
+        if include_private_fields:
+            result["listed_space_ids"] = [sp["id"] for sp in sp_list]
+        return result
 
     if path_only == "/api/volunteers" and method == "GET":
+        # Member-only privacy gate: require login to browse the volunteer directory
+        if not user:
+            return error_response("Please log in to browse the Community Volunteer Directory.", 401)
         q_filter = (query.get("q", [""])[0] or "").strip().lower()
         cat_filter = (query.get("category", [""])[0] or "").strip()
         mode_filter = (query.get("mode", [""])[0] or "").strip().lower()
@@ -6052,16 +6170,15 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             volunteers.append(v)
 
         my_profile = None
-        if user:
-            cursor.execute("""
-                SELECT vp.*, u.username, u.avatar_url, u.bio
-                FROM volunteer_profiles vp
-                JOIN users u ON vp.user_id = u.id
-                WHERE vp.user_id = ?
-            """, (user["id"],))
-            my_row = cursor.fetchone()
-            if my_row:
-                my_profile = _serialize_volunteer_row(my_row, cursor)
+        cursor.execute("""
+            SELECT vp.*, u.username, u.avatar_url, u.bio
+            FROM volunteer_profiles vp
+            JOIN users u ON vp.user_id = u.id
+            WHERE vp.user_id = ?
+        """, (user["id"],))
+        my_row = cursor.fetchone()
+        if my_row:
+            my_profile = _serialize_volunteer_row(my_row, cursor, include_private_fields=True)
 
         conn.close()
         return json_response({
@@ -6084,7 +6201,16 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             WHERE vp.user_id = ?
         """, (user["id"],))
         my_row = cursor.fetchone()
-        my_profile = _serialize_volunteer_row(my_row, cursor) if my_row else None
+        my_profile = _serialize_volunteer_row(my_row, cursor, include_private_fields=True) if my_row else None
+
+        cursor.execute("""
+            SELECT g.id, g.name
+            FROM group_members gm
+            JOIN groups g ON gm.group_id = g.id
+            WHERE gm.user_id = ?
+            ORDER BY g.name ASC
+        """, (user["id"],))
+        my_joined_spaces = [dict(g) for g in cursor.fetchall()]
 
         cursor.execute("""
             SELECT vc.*, u.username as requester_name, u.avatar_url as requester_avatar
@@ -6109,6 +6235,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         return json_response({
             "success": True,
             "profile": my_profile,
+            "my_joined_spaces": my_joined_spaces,
             "incoming_requests": incoming,
             "outgoing_requests": outgoing,
             "categories": list(VOLUNTEER_HELP_CATEGORIES),
@@ -6155,10 +6282,24 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         conn = get_db()
         cursor = conn.cursor()
+        # Validate opt-in listed_space_ids against the volunteer's actual memberships
+        cursor.execute("SELECT group_id FROM group_members WHERE user_id = ?", (user["id"],))
+        member_gids = {int(row["group_id"]) for row in cursor.fetchall()}
+        raw_listed_spaces = body.get("listed_space_ids")
+        clean_listed_spaces = []
+        if isinstance(raw_listed_spaces, list):
+            for gid_item in raw_listed_spaces:
+                try:
+                    gid_int = int(gid_item)
+                except (TypeError, ValueError):
+                    continue
+                if gid_int in member_gids and gid_int not in clean_listed_spaces:
+                    clean_listed_spaces.append(gid_int)
+
         cursor.execute("""
             INSERT INTO volunteer_profiles
-              (user_id, is_active, headline, help_categories, skills_summary, availability, location_area, remote_ok, in_person_ok, preferred_contact_note, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+              (user_id, is_active, headline, help_categories, skills_summary, availability, location_area, remote_ok, in_person_ok, preferred_contact_note, listed_space_ids, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             ON CONFLICT(user_id) DO UPDATE SET
               is_active = excluded.is_active,
               headline = excluded.headline,
@@ -6169,6 +6310,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
               remote_ok = excluded.remote_ok,
               in_person_ok = excluded.in_person_ok,
               preferred_contact_note = excluded.preferred_contact_note,
+              listed_space_ids = excluded.listed_space_ids,
               updated_at = CURRENT_TIMESTAMP
         """, (
             user["id"],
@@ -6181,6 +6323,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             remote_ok,
             in_person_ok,
             preferred_contact_note,
+            json.dumps(clean_listed_spaces),
         ))
         conn.commit()
         cursor.execute("""
@@ -6190,7 +6333,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             WHERE vp.user_id = ?
         """, (user["id"],))
         saved_row = cursor.fetchone()
-        saved_profile = _serialize_volunteer_row(saved_row, cursor)
+        saved_profile = _serialize_volunteer_row(saved_row, cursor, include_private_fields=True)
         conn.close()
         return json_response({
             "success": True,

@@ -237,10 +237,10 @@
             <a href="/#/feed" class="landing-hero-cta px-5 py-2.5 rounded-full font-extrabold text-sm bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-800 hover:to-orange-800 text-white shadow-sm shadow-amber-800/20 transition inline-flex items-center justify-center">
               Explore GoodDeeds.space ↗
             </a>
-            <a id="landing-volunteers-cta" href="/#/volunteers" class="landing-hero-cta px-5 py-2.5 rounded-full font-extrabold text-sm bg-teal-700 hover:bg-teal-800 text-white shadow-sm shadow-teal-700/15 transition inline-flex items-center justify-center gap-1.5">
+            <a id="landing-volunteers-cta" href="/#/volunteers" hidden class="hidden landing-hero-cta px-5 py-2.5 rounded-full font-extrabold text-sm bg-teal-700 hover:bg-teal-800 text-white shadow-sm shadow-teal-700/15 transition items-center justify-center gap-1.5">
               <span>🤝</span><span>Find or Become a Volunteer</span>
             </a>
-            <a id="landing-signup-link" href="/signup" onclick="openSignupPage(); return false;" class="landing-hero-cta px-5 py-2.5 rounded-full font-extrabold text-sm bg-white hover:bg-stone-100 text-stone-800 border border-stone-300/90 transition inline-flex items-center justify-center">
+            <a id="landing-signup-link" href="/signup" onclick="openSignupPage(); return false;" hidden class="hidden landing-hero-cta px-5 py-2.5 rounded-full font-extrabold text-sm bg-white hover:bg-stone-100 text-stone-800 border border-stone-300/90 transition items-center justify-center">
               Join Today
             </a>
           </div>
@@ -447,7 +447,8 @@
     <section id="view-feed" class="hidden space-y-6">
       <div id="pending-invitations-banner" class="hidden"></div>
       <!-- Community Creation Bar -->
-      <div id="community-creation-bar" class="gd-surface-card bg-gradient-to-r from-amber-50/70 via-white to-teal-50/70 p-5 sm:p-6 rounded-2xl flex flex-col lg:flex-row items-center justify-between gap-4 sm:gap-6">
+      <h1 class="sr-only">Community Feed</h1>
+      <div id="community-creation-bar" hidden class="hidden gd-surface-card bg-gradient-to-r from-amber-50/70 via-white to-teal-50/70 p-5 sm:p-6 rounded-2xl flex-col lg:flex-row items-center justify-between gap-4 sm:gap-6">
         <div class="space-y-1 text-center lg:text-left">
           <h1 class="text-2xl font-black text-stone-900 tracking-tight">Promote Goodness Today</h1>
           <p class="text-stone-600 font-medium text-sm sm:text-base">Recognize kindness with public Kudos or share local resources &amp; events with your Spaces.</p>
@@ -1613,22 +1614,26 @@
                   2. Profile Avatar &amp; Bio <span class="text-stone-400 font-semibold normal-case">(Optional)</span>
                 </div>
                 <div class="bg-stone-50/80 p-4 rounded-2xl border border-stone-200/90 space-y-3">
-                  <label for="sup-avatar" class="block font-black text-stone-700 text-sm">Choose Preset Avatar or Paste Image URL</label>
-                  <div class="flex items-center gap-3 flex-wrap">
-                    <button type="button" onclick="selectAvatar('https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80', this)" class="signup-avatar-preset p-1 rounded-full border-2 border-stone-300 hover:border-amber-600 transition" title="Select Avatar 1">
-                      <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80" alt="Preset avatar 1" class="w-12 h-12 rounded-full object-cover">
+                  <label for="sup-avatar" class="block font-black text-stone-700 text-sm">Choose a Built-In Avatar or Upload a Photo</label>
+                  <div class="flex items-center gap-2.5 flex-wrap">
+                    <button type="button" onclick="selectAvatar('/assets/avatars/avatar-1.svg', this)" class="signup-avatar-preset p-1 rounded-full border-2 border-stone-300 hover:border-amber-600 transition" title="Select Avatar 1">
+                      <img src="/assets/avatars/avatar-1.svg" alt="Preset avatar 1" class="w-11 h-11 rounded-full object-cover">
                     </button>
-                    <button type="button" onclick="selectAvatar('https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80', this)" class="signup-avatar-preset p-1 rounded-full border-2 border-stone-300 hover:border-amber-600 transition" title="Select Avatar 2">
-                      <img src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80" alt="Preset avatar 2" class="w-12 h-12 rounded-full object-cover">
+                    <button type="button" onclick="selectAvatar('/assets/avatars/avatar-2.svg', this)" class="signup-avatar-preset p-1 rounded-full border-2 border-stone-300 hover:border-amber-600 transition" title="Select Avatar 2">
+                      <img src="/assets/avatars/avatar-2.svg" alt="Preset avatar 2" class="w-11 h-11 rounded-full object-cover">
                     </button>
-                    <button type="button" onclick="selectAvatar('https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80', this)" class="signup-avatar-preset p-1 rounded-full border-2 border-stone-300 hover:border-amber-600 transition" title="Select Avatar 3">
-                      <img src="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80" alt="Preset avatar 3" class="w-12 h-12 rounded-full object-cover">
+                    <button type="button" onclick="selectAvatar('/assets/avatars/avatar-3.svg', this)" class="signup-avatar-preset p-1 rounded-full border-2 border-stone-300 hover:border-amber-600 transition" title="Select Avatar 3">
+                      <img src="/assets/avatars/avatar-3.svg" alt="Preset avatar 3" class="w-11 h-11 rounded-full object-cover">
                     </button>
-                    <button type="button" onclick="selectAvatar('https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=200&q=80', this)" class="signup-avatar-preset p-1 rounded-full border-2 border-stone-300 hover:border-amber-600 transition" title="Select Avatar 4">
-                      <img src="https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=200&q=80" alt="Preset avatar 4" class="w-12 h-12 rounded-full object-cover">
+                    <button type="button" onclick="selectAvatar('/assets/avatars/avatar-4.svg', this)" class="signup-avatar-preset p-1 rounded-full border-2 border-stone-300 hover:border-amber-600 transition" title="Select Avatar 4">
+                      <img src="/assets/avatars/avatar-4.svg" alt="Preset avatar 4" class="w-11 h-11 rounded-full object-cover">
                     </button>
+                    <label for="sup-avatar-file" class="px-3 py-2 rounded-xl bg-white hover:bg-amber-50 border border-stone-300 text-stone-800 font-bold text-xs cursor-pointer transition inline-flex items-center gap-1.5">
+                      <span>📷 Upload Photo</span>
+                      <input type="file" id="sup-avatar-file" accept="image/png,image/jpeg,image/webp,image/gif" onchange="handleAvatarFileUpload(this, 'sup-avatar')" class="hidden">
+                    </label>
                   </div>
-                  <input type="url" id="sup-avatar" placeholder="https://images.unsplash.com/..." class="w-full px-4 py-2.5 rounded-xl border-2 border-stone-300 font-semibold text-sm bg-white focus:border-amber-600 transition">
+                  <input type="text" id="sup-avatar" placeholder="/assets/avatars/avatar-1.svg" class="w-full px-4 py-2.5 rounded-xl border-2 border-stone-300 font-semibold text-sm bg-white focus:border-amber-600 transition">
                 </div>
 
                 <div>
@@ -2156,7 +2161,7 @@
         </div>
         <div>
           <label for="cgrp-icon" class="block font-black text-stone-700 mb-1">Space Icon Image URL (Optional)</label>
-          <input type="url" id="cgrp-icon" placeholder="https://images.unsplash.com/..." class="w-full px-5 py-3 rounded-xl border-2 border-stone-300 font-semibold text-sm">
+          <input type="text" id="cgrp-icon" placeholder="/assets/spaces/space-wellness.svg" class="w-full px-5 py-3 rounded-xl border-2 border-stone-300 font-semibold text-sm">
         </div>
         <div>
           <label for="cgrp-desc" class="block font-black text-stone-700 mb-1">Description & Mission</label>
@@ -2210,7 +2215,7 @@
         </div>
         <div>
           <label for="egrp-icon" class="block font-black text-stone-700 mb-1">Space Icon Image URL (Optional)</label>
-          <input type="url" id="egrp-icon" placeholder="https://images.unsplash.com/..." class="w-full px-5 py-3 rounded-xl border-2 border-stone-300 font-semibold text-sm bg-stone-50 focus:bg-white focus:border-teal-700 transition">
+          <input type="text" id="egrp-icon" placeholder="/assets/spaces/space-wellness.svg" class="w-full px-5 py-3 rounded-xl border-2 border-stone-300 font-semibold text-sm bg-stone-50 focus:bg-white focus:border-teal-700 transition">
         </div>
         <div class="flex gap-3 pt-2">
           <button type="button" onclick="closeModal('modal-edit-group')" class="px-6 py-3.5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold rounded-2xl transition touch-target">
@@ -2251,9 +2256,19 @@
           </p>
         </div>
 
-        <div>
-          <label class="block font-black text-stone-700 mb-1">Avatar Image URL</label>
-          <input type="url" id="eprof-avatar" required class="w-full px-5 py-3.5 rounded-xl border-2 border-stone-300 font-semibold bg-stone-50">
+        <div class="space-y-2">
+          <label for="eprof-avatar" class="block font-black text-stone-700">Avatar Photo (Built-In Preset or Upload)</label>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" onclick="document.getElementById('eprof-avatar').value='/assets/avatars/avatar-1.svg'" class="p-1 rounded-full border-2 border-stone-200 hover:border-teal-600 transition" title="Avatar 1"><img src="/assets/avatars/avatar-1.svg" alt="Avatar 1" class="w-9 h-9 rounded-full"></button>
+            <button type="button" onclick="document.getElementById('eprof-avatar').value='/assets/avatars/avatar-2.svg'" class="p-1 rounded-full border-2 border-stone-200 hover:border-teal-600 transition" title="Avatar 2"><img src="/assets/avatars/avatar-2.svg" alt="Avatar 2" class="w-9 h-9 rounded-full"></button>
+            <button type="button" onclick="document.getElementById('eprof-avatar').value='/assets/avatars/avatar-3.svg'" class="p-1 rounded-full border-2 border-stone-200 hover:border-teal-600 transition" title="Avatar 3"><img src="/assets/avatars/avatar-3.svg" alt="Avatar 3" class="w-9 h-9 rounded-full"></button>
+            <button type="button" onclick="document.getElementById('eprof-avatar').value='/assets/avatars/avatar-4.svg'" class="p-1 rounded-full border-2 border-stone-200 hover:border-teal-600 transition" title="Avatar 4"><img src="/assets/avatars/avatar-4.svg" alt="Avatar 4" class="w-9 h-9 rounded-full"></button>
+            <label for="eprof-avatar-file" class="px-3 py-2 rounded-xl bg-stone-100 hover:bg-teal-50 border border-stone-300 text-stone-800 font-bold text-xs cursor-pointer transition inline-flex items-center gap-1.5">
+              <span>📷 Upload Photo</span>
+              <input type="file" id="eprof-avatar-file" accept="image/png,image/jpeg,image/webp,image/gif" onchange="handleAvatarFileUpload(this, 'eprof-avatar')" class="hidden">
+            </label>
+          </div>
+          <input type="text" id="eprof-avatar" required class="w-full px-5 py-3.5 rounded-xl border-2 border-stone-300 font-semibold bg-stone-50">
         </div>
         <div>
           <label class="block font-black text-stone-700 mb-1">Heartfelt Bio</label>
@@ -2867,6 +2882,14 @@
           <input type="checkbox" id="vol-input-inperson" checked class="w-4 h-4 accent-teal-700 rounded">
           <span>📍 Available In-Person Locally</span>
         </label>
+      </div>
+
+      <div id="vol-input-spaces-section" class="space-y-2 p-4 rounded-2xl bg-stone-50 border border-stone-200/90">
+        <div class="space-y-0.5">
+          <label class="block font-extrabold text-sm text-stone-800">Spaces to Show on Your Volunteer Card <span class="text-xs font-medium text-stone-500">(optional — private by default)</span></label>
+          <p class="text-xs font-medium text-stone-600 leading-relaxed">🔒 Your Space memberships are hidden by default to protect sensitive Spaces (like health, wellness, or survivor support). Only check Spaces you explicitly want listed on your volunteer card.</p>
+        </div>
+        <div id="vol-input-spaces-box" class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1"></div>
       </div>
 
       <div class="space-y-1.5">

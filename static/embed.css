@@ -1,0 +1,40 @@
+:root {
+  --embed-accent: #0f766e;
+  --embed-accent-hover: #115e59;
+  --embed-accent-soft: #f0fdfa;
+  --embed-accent-border: #99f6e4;
+  --embed-font-head: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+  --embed-font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+body.brand-nami {
+  --embed-accent: #005a87;
+  --embed-accent-hover: #004468;
+  --embed-accent-soft: #eef7fb;
+  --embed-accent-border: #bae0f2;
+  --embed-font-head: 'Montserrat', 'Outfit', sans-serif;
+  --embed-font-body: 'Open Sans', 'Plus Jakarta Sans', sans-serif;
+}
+body {
+  background: transparent !important;
+  font-family: var(--embed-font-body);
+  margin: 0;
+  padding: 0;
+}
+.embed-heading { font-family: var(--embed-font-head); }
+.embed-btn-primary {
+  background-color: var(--embed-accent);
+  color: #ffffff;
+}
+.embed-btn-primary:hover {
+  background-color: var(--embed-accent-hover);
+}
+.embed-soft-bg {
+  background-color: var(--embed-accent-soft);
+  border-color: var(--embed-accent-border);
+}
+button.embed-tab-btn,
+a.embed-action-btn,
+button.embed-action-btn {
+  min-height: 32px;
+  min-width: auto;
+}

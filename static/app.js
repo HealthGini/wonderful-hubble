@@ -612,7 +612,7 @@ let demoLoginStatusChecked = false;
 
 function isLocalDevHostname() {
   const h = ((typeof window !== "undefined" && window.location && window.location.hostname) || "").toLowerCase();
-  return h === "localhost" || h === "127.0.0.1" || h.endsWith(".googlers.com") || h.endsWith(".local");
+  return h === "localhost" || h === "127.0.0.1" || h.endsWith(".local");
 }
 
 function syncDemoLoginBanner() {
@@ -5068,7 +5068,7 @@ function getChatMentionCandidates() {
     byUsername.set(key, {
       id: u.id,
       username: uname,
-      avatar_url: u.avatar_url || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100",
+      avatar_url: u.avatar_url || "/assets/avatars/avatar-1.svg",
       email: u.email || "",
       is_admin: Number(u.is_admin) === 1 ? 1 : 0,
       is_site_admin: Number(u.is_site_admin) === 1 ? 1 : 0,
@@ -7005,7 +7005,7 @@ async function checkPendingInvitations() {
           ${invites.map(inv => `
             <div class="bg-slate-900/40 backdrop-blur-md p-4 sm:p-5 rounded-2xl border border-white/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div class="flex items-center space-x-4 text-left flex-1">
-                <img src="${escapeHtml(sanitizeSafeHttpUrl(inv.group_icon, 'https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=200&q=80'))}" alt="${escapeHtml(inv.group_name)}" class="w-14 h-14 rounded-2xl object-cover border-2 border-white shadow shrink-0">
+                <img src="${escapeHtml(sanitizeSafeHttpUrl(inv.group_icon, '/assets/spaces/space-wellness.svg'))}" alt="${escapeHtml(inv.group_name)}" class="w-14 h-14 rounded-2xl object-cover border-2 border-white shadow shrink-0">
                 <div>
                   <h4 class="font-black text-lg sm:text-xl text-white leading-snug">${escapeHtml(inv.group_name)}</h4>
                   <p class="text-xs sm:text-sm text-amber-100 font-medium pt-0.5">Invited by <strong class="text-white underline">${escapeHtml(inv.sender_name)}</strong>${inv.message ? ` — "${escapeHtml(inv.message)}"` : ''}</p>
@@ -7137,7 +7137,7 @@ async function filterLandingByGroup(gid) {
       }
     }
     if (group) {
-      const iconUrl = sanitizeSafeHttpUrl(group.icon_url, "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=150&auto=format&fit=crop&q=80");
+      const iconUrl = sanitizeSafeHttpUrl(group.icon_url, "/assets/spaces/space-wellness.svg");
       const memberCount = group.member_count !== undefined ? group.member_count : (group.roster ? group.roster.length : (group.members ? group.members.length : 0));
       const themesHtml = (group.themes || []).map(t => `<span class="px-3 py-1 bg-teal-950/60 text-teal-200 font-bold text-xs rounded-full border border-teal-700/50">${escapeHtml(t)}</span>`).join("");
       banner.innerHTML = `
@@ -9302,9 +9302,51 @@ function sanitizeSafeHttpUrl(rawUrl, fallback = "") {
   if (/^https?:\/\//i.test(s) || s.startsWith("/")) {
     return s;
   }
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(s)) {
+    return s;
+  }
   return fallback;
 }
 window.sanitizeSafeHttpUrl = sanitizeSafeHttpUrl;
+
+function handleAvatarFileUpload(inputEl, targetInputId) {
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+  const allowedMimes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+  if (!allowedMimes.has(file.type)) {
+    showToast("❌ Please choose a PNG, JPEG, WebP, or GIF image.");
+    inputEl.value = "";
+    return;
+  }
+  if (file.size > 3 * 1024 * 1024) {
+    showToast("❌ Photo must be under 3 MB.");
+    inputEl.value = "";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 160;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      const minSide = Math.min(img.width, img.height);
+      const sx = Math.floor((img.width - minSide) / 2);
+      const sy = Math.floor((img.height - minSide) / 2);
+      ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+      const dataUri = canvas.toDataURL("image/jpeg", 0.84);
+      const targetEl = document.getElementById(targetInputId);
+      if (targetEl) targetEl.value = dataUri;
+      showToast("📷 Photo ready! Save to apply your self-hosted avatar.");
+    };
+    img.onerror = () => showToast("❌ Could not read image file.");
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+window.handleAvatarFileUpload = handleAvatarFileUpload;
 
 async function populateVolunteerSpaceDropdown() {
   const sel = document.getElementById("volunteer-space-select");
@@ -9364,7 +9406,32 @@ async function loadVolunteersDirectory() {
   const grid = document.getElementById("volunteers-grid");
   const countBadge = document.getElementById("volunteers-count-badge");
   const ctaLabel = document.getElementById("btn-open-volunteer-profile-label");
+  const connPanel = document.getElementById("volunteer-connections-panel");
   if (!grid) return;
+
+  // Member-only privacy gate: require login before fetching volunteer listings
+  if (!currentUser) {
+    if (connPanel) connPanel.classList.add("hidden");
+    if (countBadge) countBadge.textContent = "🔒 Members-Only Volunteer Directory";
+    if (ctaLabel) ctaLabel.textContent = "Sign In to Volunteer";
+    renderVolunteerCategoryPills();
+    grid.innerHTML = `
+      <div id="volunteers-login-gate" class="col-span-full gd-surface-card p-8 sm:p-10 text-center space-y-4">
+        <div class="text-4xl" aria-hidden="true">🔒</div>
+        <div class="space-y-1.5">
+          <h2 class="text-2xl font-black text-stone-900">Sign in to browse Community Volunteers</h2>
+          <p class="text-sm sm:text-base text-stone-600 font-medium max-w-lg mx-auto leading-relaxed">
+            To protect community member privacy and keep volunteer connections respectful and safe, the Volunteer Directory is visible to signed-in members only.
+          </p>
+        </div>
+        <div class="flex flex-wrap justify-center gap-3 pt-1">
+          <button type="button" onclick="pendingAfterAuthRoute='/volunteers'; openModal('modal-login');" class="px-6 py-3 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-sm transition touch-target">Log In to Browse Volunteers</button>
+          <a href="/signup" onclick="pendingAfterAuthRoute='/volunteers'; openSignupPage(); return false;" class="px-6 py-3 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-800 font-extrabold text-sm transition touch-target inline-flex items-center justify-center">Create Account</a>
+        </div>
+      </div>
+    `;
+    return;
+  }
 
   populateVolunteerSpaceDropdown();
 
@@ -9444,7 +9511,7 @@ function renderVolunteersGrid(list) {
   }
 
   grid.innerHTML = list.map(v => {
-    const safeAvatar = escapeHtml(sanitizeSafeHttpUrl(v.avatar_url, "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80"));
+    const safeAvatar = escapeHtml(sanitizeSafeHttpUrl(v.avatar_url, "/assets/avatars/avatar-1.svg"));
     const isSelf = Boolean(currentUser && currentUser.id === v.user_id);
     const catsHtml = (v.help_categories || []).map(c =>
       `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200/80">${escapeHtml(c)}</span>`
@@ -9597,12 +9664,14 @@ async function openVolunteerProfileModal() {
     openModal("modal-login");
     return;
   }
+  let myJoinedSpaces = [];
   try {
     const res = await apiFetch("/volunteers/me");
     if (res && Array.isArray(res.categories) && res.categories.length > 0) {
       volunteerCategoriesCache = res.categories;
     }
     myVolunteerProfileCache = res ? (res.profile || null) : null;
+    myJoinedSpaces = (res && Array.isArray(res.my_joined_spaces)) ? res.my_joined_spaces : [];
   } catch (_) {}
 
   const p = myVolunteerProfileCache;
@@ -9641,6 +9710,28 @@ async function openVolunteerProfileModal() {
     }).join("");
   }
 
+  const listedSpaceSet = new Set(
+    (p && Array.isArray(p.listed_space_ids))
+      ? p.listed_space_ids.map(id => Number(id))
+      : ((p && Array.isArray(p.spaces)) ? p.spaces.map(sp => Number(sp.id)) : [])
+  );
+  const spacesBox = document.getElementById("vol-input-spaces-box");
+  if (spacesBox) {
+    if (myJoinedSpaces.length === 0) {
+      spacesBox.innerHTML = `<p class="col-span-full text-xs font-medium text-stone-500">You haven't joined any Spaces yet — your listing will show without Space badges.</p>`;
+    } else {
+      spacesBox.innerHTML = myJoinedSpaces.map((sp, idx) => {
+        const checked = listedSpaceSet.has(Number(sp.id)) ? "checked" : "";
+        return `
+          <label class="flex items-center gap-2 px-3 py-2 rounded-xl border border-stone-200 hover:border-teal-400 bg-white cursor-pointer transition text-xs font-bold text-stone-800">
+            <input type="checkbox" name="vol_listed_space" value="${Number(sp.id)}" id="vol-space-${idx}" ${checked} class="w-4 h-4 accent-teal-700 rounded shrink-0">
+            <span class="truncate">${escapeHtml(sp.name)}</span>
+          </label>
+        `;
+      }).join("");
+    }
+  }
+
   openModal("modal-volunteer-profile");
 }
 window.openVolunteerProfileModal = openVolunteerProfileModal;
@@ -9656,6 +9747,7 @@ async function handleVolunteerProfileSubmit(event) {
   const in_person_ok = Boolean(document.getElementById("vol-input-inperson")?.checked);
   const preferred_contact_note = (document.getElementById("vol-input-contact-note")?.value || "").trim();
   const help_categories = Array.from(document.querySelectorAll('input[name="vol_category"]:checked')).map(el => el.value);
+  const listed_space_ids = Array.from(document.querySelectorAll('input[name="vol_listed_space"]:checked')).map(el => Number(el.value)).filter(n => !isNaN(n) && n > 0);
 
   const btn = document.getElementById("btn-save-volunteer-profile");
   if (btn) btn.disabled = true;
@@ -9671,7 +9763,8 @@ async function handleVolunteerProfileSubmit(event) {
         location_area,
         remote_ok,
         in_person_ok,
-        preferred_contact_note
+        preferred_contact_note,
+        listed_space_ids
       }
     });
     myVolunteerProfileCache = res.profile || null;
@@ -9726,7 +9819,7 @@ async function openVolunteerConnectModal(volunteerUserId) {
 
   const previewEl = document.getElementById("vol-connect-target-preview");
   if (previewEl) {
-    const safeAvatar = escapeHtml(sanitizeSafeHttpUrl(vol.avatar_url, "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80"));
+    const safeAvatar = escapeHtml(sanitizeSafeHttpUrl(vol.avatar_url, "/assets/avatars/avatar-1.svg"));
     previewEl.innerHTML = `
       <img src="${safeAvatar}" alt="${escapeHtml(vol.username)}" class="w-11 h-11 rounded-full object-cover border border-teal-300 shrink-0">
       <div class="min-w-0">

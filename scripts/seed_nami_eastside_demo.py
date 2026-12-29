@@ -58,7 +58,7 @@ def seed_nami_eastside():
                     "Office: 16305 NE 87th St, Suite 122, Redmond, WA • (425) 885-6264."
                 ),
                 json.dumps(["Wellbeing & Care", "Community & Action"]),
-                "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=200&q=80",
+                "/assets/spaces/space-nami.svg",
                 nami_gid,
             ),
         )
@@ -76,7 +76,7 @@ def seed_nami_eastside():
                     "classes, NAMI En Español, Youth Ambassadors, and Eastside resource navigation."
                 ),
                 json.dumps(["Wellbeing & Care", "Community & Action"]),
-                "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=200&q=80",
+                "/assets/spaces/space-nami.svg",
             ),
         )
         nami_gid = int(cur.lastrowid)

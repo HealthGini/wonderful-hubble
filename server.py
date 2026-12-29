@@ -47,8 +47,12 @@ MAX_REQUEST_BODY_BYTES = int(os.environ.get("MAX_REQUEST_BODY_BYTES", str(15 * 1
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' https://accounts.google.com; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; "
+    "script-src 'self' https://accounts.google.com; "
+    "script-src-elem 'self' https://accounts.google.com; "
+    "script-src-attr 'unsafe-inline'; "
+    "style-src 'self' https://fonts.googleapis.com https://accounts.google.com; "
+    "style-src-elem 'self' https://fonts.googleapis.com https://accounts.google.com; "
+    "style-src-attr 'unsafe-inline'; "
     "font-src 'self' data: https://fonts.gstatic.com; "
     "img-src 'self' data: blob: https:; "
     "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com; "
@@ -113,9 +117,6 @@ def get_allowed_cors_origins(host_header: str = "") -> set:
         allowed.add(f"http://127.0.0.1:{PORT}")
         if ":" in host_clean:
             allowed.add(f"http://{host_clean.lower()}")
-    elif host_only.endswith(".googlers.com"):
-        allowed.add(f"http://{host_clean.lower()}")
-        allowed.add(f"https://{host_clean.lower()}")
     return allowed
 
 
@@ -321,7 +322,13 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
             with open(file_path, "rb") as f:
                 content = f.read()
             self.send_response(200)
-            self.send_security_headers(allow_embed=is_embed_route)
+            if file_path.endswith(".svg"):
+                # Defense-in-depth: sandbox standalone SVG asset loads so no script can ever run
+                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+            else:
+                self.send_security_headers(allow_embed=is_embed_route)
             self.send_header("Content-Type", mime_type)
             self.send_header("Content-Length", str(len(content)))
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")

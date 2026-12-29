@@ -1515,6 +1515,49 @@ def build_volunteer_connection_status_email(
     }
 
 
+def build_existing_account_signup_attempt_email(
+    username: str,
+    base_url: str = "http://localhost:8080",
+) -> dict:
+    """
+    Anti-enumeration notice sent privately to the existing email owner when someone
+    attempts to register with an already-registered email address.
+    """
+    clean_base = (base_url or "http://localhost:8080").rstrip("/")
+    login_url = f"{clean_base}/#/"
+    subject = "Sign-in reminder for your GoodDeeds Community account"
+    intro = [
+        "Someone just tried to create a new GoodDeeds Community account using this email address, which is already registered.",
+        "If that was you, simply log in to your existing account — or use 'Forgot password?' if you need a fresh password.",
+    ]
+    note = "If you didn't request this, you can safely ignore this email — your account remains protected and unchanged."
+    text_body = (
+        f"Hello {username},\n\n"
+        f"{intro[0]}\n\n"
+        f"{intro[1]}\n\n"
+        f"Sign in here:\n{login_url}\n\n"
+        f"{note}"
+    )
+    html_body = render_branded_email(
+        badge_text="Account Notice",
+        accent_theme="slate",
+        heading="You Already Have a GoodDeeds Account",
+        greeting=f"Hello {username},",
+        intro_paragraphs=intro,
+        cta_label="Log In to Your Account →",
+        cta_url=login_url,
+        secondary_note=note,
+        base_url=clean_base,
+    )
+    return {
+        "template_key": "existing_account_signup_notice",
+        "category": "transactional",
+        "subject": subject,
+        "text_body": text_body,
+        "html_body": html_body,
+    }
+
+
 def build_service_hours_submitted_admin_email(
     admin_username: str,
     student_username: str,

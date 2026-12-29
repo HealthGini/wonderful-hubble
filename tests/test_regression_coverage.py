@@ -2231,19 +2231,33 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         })
         self.assertEqual(status, 201)
 
-        # 7. Render deployment domain (*.onrender.com) -> 201
-        render_headers = {
+        # 7. Wildcard *.onrender.com / *.googlers.com blocked unless explicitly configured via RENDER_EXTERNAL_HOSTNAME
+        untrusted_render_headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
-            "Host": "gooddeeds-space.onrender.com",
-            "Origin": "https://gooddeeds-space.onrender.com"
+            "Host": "evil-attacker.onrender.com",
+            "Origin": "https://evil-attacker.onrender.com"
         }
-        status, _, body = self.make_request("POST", "/api/posts", headers=render_headers, body={
-            "title": "Render Deployment Post",
+        status, _, _ = self.make_request("POST", "/api/posts", headers=untrusted_render_headers, body={
+            "title": "Untrusted Render Host",
             "theme": "General",
-            "content": "Allowed on *.onrender.com"
+            "content": "Should be rejected when not configured"
         })
-        self.assertEqual(status, 201)
+        self.assertEqual(status, 400)
+
+        with patch.dict(os.environ, {"RENDER_EXTERNAL_HOSTNAME": "gooddeeds-space.onrender.com"}):
+            render_headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Host": "gooddeeds-space.onrender.com",
+                "Origin": "https://gooddeeds-space.onrender.com"
+            }
+            status, _, body = self.make_request("POST", "/api/posts", headers=render_headers, body={
+                "title": "Render Deployment Post",
+                "theme": "General",
+                "content": "Allowed on explicitly configured RENDER_EXTERNAL_HOSTNAME"
+            })
+            self.assertEqual(status, 201)
 
     def test_in_app_notifications_realtime_polling_and_triggers(self):
         """
@@ -5861,8 +5875,9 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             self.assertEqual(st_no_otp, 400)
             self.assertIn("verification code", body_no_otp.get("error", "").lower())
 
-            # Calling /api/auth/signup/send_otp for an already registered email or username fails with 400
-            st_dup_email, _, _ = self.make_request(
+            # Calling /api/auth/signup/send_otp for an already registered email returns generic 200
+            # (anti-enumeration) without storing a signup OTP row, and privately emails a sign-in reminder.
+            st_dup_email, _, body_dup_email = self.make_request(
                 "POST",
                 "/api/auth/signup/send_otp",
                 body={
@@ -5871,7 +5886,21 @@ class TestRegressionCoverage(GoodDeedsTestCase):
                     "password": "password123",
                 },
             )
-            self.assertEqual(st_dup_email, 400)
+            self.assertEqual(st_dup_email, 200)
+            self.assertTrue(body_dup_email.get("otp_sent"))
+            self.assertNotIn("already exists", body_dup_email.get("message", "").lower())
+            import database as _db_otp_chk
+            conn_dup = _db_otp_chk.get_db()
+            dup_otp_row = conn_dup.execute(
+                "SELECT * FROM signup_email_otps WHERE LOWER(email) = 'maya@gooddeeds.space'"
+            ).fetchone()
+            dup_notice = conn_dup.execute(
+                "SELECT template_key FROM email_outbox WHERE recipient_email = 'maya@gooddeeds.space' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            conn_dup.close()
+            self.assertIsNone(dup_otp_row)
+            self.assertIsNotNone(dup_notice)
+            self.assertEqual(dup_notice["template_key"], "existing_account_signup_notice")
 
             st_dup_user, _, _ = self.make_request(
                 "POST",
@@ -6023,8 +6052,14 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         5. Frontend UI includes #view-volunteers, #nav-volunteers-link, #modal-volunteer-profile,
            #modal-volunteer-connect, #prof-volunteer-section, and modern editorial CSS tokens.
         """
-        # 1. Public directory listing & privacy check
-        st_list, _, body_list = self.make_request("GET", "/api/volunteers")
+        # 1. Member-only directory privacy check (401 when logged out, 200 when logged in)
+        arthur_hdr = self.get_auth_headers(self.get_token("arthur@gooddeeds.space"))
+        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
+
+        st_anon_list, _, _ = self.make_request("GET", "/api/volunteers")
+        self.assertEqual(st_anon_list, 401)
+
+        st_list, _, body_list = self.make_request("GET", "/api/volunteers", headers=maya_hdr)
         self.assertEqual(st_list, 200)
         self.assertTrue(body_list.get("success"))
         vols = body_list.get("volunteers", [])
@@ -6035,18 +6070,16 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             self.assertIn("help_categories", v)
             self.assertIn("headline", v)
 
-        # 2. Search & category/mode filters
-        st_q, _, body_q = self.make_request("GET", "/api/volunteers?q=Python&category=Tutoring%20%26%20Mentoring&mode=remote")
+        # 2. Search & category/mode filters (authenticated)
+        st_q, _, body_q = self.make_request("GET", "/api/volunteers?q=Python&category=Tutoring%20%26%20Mentoring&mode=remote", headers=maya_hdr)
         self.assertEqual(st_q, 200)
         self.assertTrue(any(v["username"] == "Maya_Lin" for v in body_q.get("volunteers", [])))
 
-        st_local, _, body_local = self.make_request("GET", "/api/volunteers?q=hatchback&mode=in_person")
+        st_local, _, body_local = self.make_request("GET", "/api/volunteers?q=hatchback&mode=in_person", headers=maya_hdr)
         self.assertEqual(st_local, 200)
         self.assertEqual([v["username"] for v in body_local.get("volunteers", [])], ["Marcus_Vance"])
 
         # 3. Authenticated upsert of volunteer listing
-        arthur_hdr = self.get_auth_headers(self.get_token("arthur@gooddeeds.space"))
-        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
 
         st_up, _, body_up = self.make_request(
             "PUT",
@@ -6332,13 +6365,13 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         cookie_val = set_cookie_https.split("gd_session=", 1)[1].split(";", 1)[0].strip()
         self.assertTrue(len(cookie_val) >= 20)
 
-        # 2. Local Cloudtop HTTP dev host omits Secure flag so browser can store HttpOnly cookie locally
+        # 2. Local HTTP dev host omits Secure flag so browser can store HttpOnly cookie locally
         st_local, hdrs_local, _ = self.make_request(
             "POST",
             "/api/auth/login",
             headers={
-                "Host": "rohitkgupta.c.googlers.com:8080",
-                "Origin": "http://rohitkgupta.c.googlers.com:8080",
+                "Host": "localhost:8080",
+                "Origin": "http://localhost:8080",
                 "X-Requested-With": "GoodDeedsSPA",
                 "X-GoodDeeds-Session-Mode": "cookie",
             },
@@ -7364,6 +7397,183 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         # Ensure Space detail header stacks action bar cleanly below full-width description
         self.assertIn('id="group-detail-header" class="bg-white p-6 sm:p-8 rounded-3xl border-2 border-stone-200 shadow-sm flex flex-col gap-5"', html)
         self.assertIn("whitespace-nowrap shrink-0\">Space Admin</span>", js)
+        # Ensure secondary landing hero CTA buttons and feed creation bar stay hidden to reduce clutter
+        self.assertIn('id="landing-volunteers-cta" href="/#/volunteers" hidden class="hidden ', html)
+        self.assertIn('id="landing-signup-link" href="/signup" onclick="openSignupPage(); return false;" hidden class="hidden ', html)
+        self.assertIn('id="community-creation-bar" hidden class="hidden ', html)
+
+    def test_security_hardening_volunteer_privacy_salt_ip_enum_csp_avatars_hosts(self):
+        """
+        End-to-end regression test covering all 7 security hardening fixes:
+        1. Volunteer directory requires login (401 for guests) and ONLY exposes Spaces the volunteer
+           explicitly opted into via `listed_space_ids` (sensitive Spaces like Lifewire/NAMI/Mental Health
+           remain completely hidden by default and cannot be queried via ?space_id=).
+        2. ANALYTICS_SALT never falls back to a repo-hardcoded default; auto-generates & persists
+           a 256-bit random salt in SQLite `app_config` when unset, and render.yaml generates it.
+        3. Client-IP proxy check enforces strict RFC 1918 (172.16.0.0/12) via ipaddress, rejecting
+           spoofed X-Forwarded-For from public 172.0.0.1 / 172.217.1.1 while trusting 172.16.0.5.
+        4. Signup OTP & signup endpoints do not enumerate existing email addresses.
+        5. CSP removes 'unsafe-inline' from script-src, script-src-elem, style-src, style-src-elem,
+           and embed.html loads external /embed.js & /embed.css with zero inline <script>/<style>.
+        6. Avatars & Space icons are self-hosted under /assets/ (zero images.unsplash.com hotlinks),
+           and uploaded raster data URIs work while SVG data URIs are rejected.
+        7. Wildcard host/CORS suffixes (.onrender.com, .googlers.com, .vercel.app, etc.) are rejected.
+        """
+        import server as srv
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
+        elena_hdr = self.get_auth_headers(self.get_token("elena@gooddeeds.space"))
+        arthur_hdr = self.get_auth_headers(self.get_token("arthur@gooddeeds.space"))
+
+        # 1. Volunteer directory requires auth & hides sensitive Space memberships unless explicitly opted in
+        st_anon, _, _ = self.make_request("GET", "/api/volunteers")
+        self.assertEqual(st_anon, 401)
+
+        # Elena belongs to Group 1 ("Mental Health & Peer Listening") and Group 3 ("Mutual Aid"),
+        # and let's also add her to a newly created "Lifewire" sensitive Space.
+        st_lw, _, lw_body = self.make_request(
+            "POST",
+            "/api/groups",
+            headers=elena_hdr,
+            body={"name": "Lifewire", "description": "Confidential survivor advocacy", "themes": ["Wellbeing & Care"]},
+        )
+        self.assertEqual(st_lw, 201)
+        lifewire_gid = lw_body.get("id") or (lw_body.get("group") or {}).get("id")
+        self.assertIsNotNone(lifewire_gid)
+
+        # Without opting in, Elena's Lifewire & Mental Health memberships MUST NOT appear in /api/volunteers
+        st_vols, _, vols_body = self.make_request("GET", "/api/volunteers", headers=arthur_hdr)
+        self.assertEqual(st_vols, 200)
+        elena_v = next((v for v in vols_body["volunteers"] if v["username"] == "Elena_Wellness"), None)
+        self.assertIsNotNone(elena_v)
+        self.assertEqual(elena_v["spaces"], [])
+
+        # Filtering ?space_id=<lifewire_gid> must NOT leak Elena's membership either!
+        st_probe, _, probe_body = self.make_request("GET", f"/api/volunteers?space_id={lifewire_gid}", headers=arthur_hdr)
+        self.assertEqual(st_probe, 200)
+        self.assertFalse(any(v["username"] == "Elena_Wellness" for v in probe_body["volunteers"]))
+
+        # When Elena explicitly opts into Group 3 (and tries to spoof a Space she doesn't belong to like Group 2),
+        # ONLY Group 3 is stored & returned; Lifewire stays private!
+        st_opt, _, opt_body = self.make_request(
+            "PUT",
+            "/api/volunteers/me",
+            headers=elena_hdr,
+            body={
+                "is_active": True,
+                "headline": "Peer Listening & Grounding",
+                "help_categories": ["Mental Health & Peer Support"],
+                "skills_summary": "Offering grounding workshops.",
+                "listed_space_ids": [3, 2],  # Elena is in 3, NOT in 2
+            },
+        )
+        self.assertEqual(st_opt, 200)
+        self.assertEqual([sp["id"] for sp in opt_body["profile"]["spaces"]], [3])
+
+        st_vols2, _, vols_body2 = self.make_request("GET", "/api/volunteers", headers=arthur_hdr)
+        elena_v2 = next(v for v in vols_body2["volunteers"] if v["username"] == "Elena_Wellness")
+        self.assertEqual([sp["id"] for sp in elena_v2["spaces"]], [3])
+        self.assertFalse(any(sp["id"] == lifewire_gid for sp in elena_v2["spaces"]))
+
+        # 2. ANALYTICS_SALT: zero hardcoded repo fallback; auto-persisted random salt in app_config + render.yaml
+        with patch.dict(os.environ, {"ANALYTICS_SALT": ""}):
+            self.handlers._analytics_salt_cache.clear()
+            salt1 = self.handlers.get_analytics_salt()
+            self.assertGreaterEqual(len(salt1), 32)
+            self.assertNotEqual(salt1, "gooddeeds-first-party-daily-salt-v1")
+            # Persisted in SQLite so clearing cache returns the same per-instance salt
+            self.handlers._analytics_salt_cache.clear()
+            salt2 = self.handlers.get_analytics_salt()
+            self.assertEqual(salt1, salt2)
+        with open(os.path.join(base_dir, "render.yaml"), "r", encoding="utf-8") as f:
+            render_yaml = f.read()
+        self.assertIn("key: ANALYTICS_SALT", render_yaml)
+        self.assertIn("generateValue: true", render_yaml)
+
+        # 3. Client IP RFC 1918 172.16.0.0/12 check
+        self.assertFalse(self.handlers._is_trusted_proxy_ip("172.0.0.1"))
+        self.assertFalse(self.handlers._is_trusted_proxy_ip("172.15.255.254"))
+        self.assertFalse(self.handlers._is_trusted_proxy_ip("172.32.0.1"))
+        self.assertFalse(self.handlers._is_trusted_proxy_ip("172.217.14.206"))
+        self.assertTrue(self.handlers._is_trusted_proxy_ip("172.16.0.1"))
+        self.assertTrue(self.handlers._is_trusted_proxy_ip("172.31.255.254"))
+        self.assertTrue(self.handlers._is_trusted_proxy_ip("10.0.0.5"))
+        self.assertTrue(self.handlers._is_trusted_proxy_ip("192.168.1.10"))
+        # Spoofed X-Forwarded-For from public 172.217.14.206 is ignored
+        self.assertEqual(
+            self.handlers.get_client_ip({
+                "X-GoodDeeds-Peer-IP": "172.217.14.206",
+                "X-Forwarded-For": "1.2.3.4",
+            }),
+            "172.217.14.206",
+        )
+        # Legitimate proxy 172.16.0.5 rightmost XFF is honored
+        self.assertEqual(
+            self.handlers.get_client_ip({
+                "X-GoodDeeds-Peer-IP": "172.16.0.5",
+                "X-Forwarded-For": "9.9.9.9, 203.0.113.42",
+            }),
+            "203.0.113.42",
+        )
+
+        # 4. Signup anti-enumeration: identical 200 payload for existing & brand-new email
+        st_ex, _, body_ex = self.make_request(
+            "POST",
+            "/api/auth/signup/send_otp",
+            body={"email": "maya@gooddeeds.space", "username": "UniqueProbeA", "password": "password123"},
+        )
+        st_nw, _, body_nw = self.make_request(
+            "POST",
+            "/api/auth/signup/send_otp",
+            body={"email": "brandnew-probe@example.com", "username": "UniqueProbeB", "password": "password123"},
+        )
+        self.assertEqual(st_ex, 200)
+        self.assertEqual(st_nw, 200)
+        self.assertEqual(body_ex.get("otp_sent"), body_nw.get("otp_sent"))
+
+        # 5. CSP tightening & external embed assets
+        csp = srv.CONTENT_SECURITY_POLICY
+        self.assertIn("script-src 'self' https://accounts.google.com;", csp)
+        self.assertIn("script-src-elem 'self' https://accounts.google.com;", csp)
+        self.assertIn("style-src 'self' https://fonts.googleapis.com https://accounts.google.com;", csp)
+        self.assertIn("style-src-elem 'self' https://fonts.googleapis.com https://accounts.google.com;", csp)
+        with open(os.path.join(base_dir, "static", "embed.html"), "r", encoding="utf-8") as f:
+            embed_html = f.read()
+        self.assertNotIn("<style>", embed_html)
+        self.assertNotIn("<script>", embed_html)
+        self.assertIn('href="/embed.css"', embed_html)
+        self.assertIn('src="/embed.js"', embed_html)
+
+        # 6. Self-hosted avatars & Space icons (zero Unsplash hotlinks) + raster upload validation
+        for rel_file in ("static/index.html", "static/app.js", "static/embed.js", "handlers.py"):
+            with open(os.path.join(base_dir, rel_file), "r", encoding="utf-8") as f:
+                self.assertNotIn("images.unsplash.com", f.read(), f"Found Unsplash hotlink in {rel_file}")
+        self.assertTrue(os.path.exists(os.path.join(base_dir, "static", "assets", "avatars", "avatar-1.svg")))
+        self.assertTrue(os.path.exists(os.path.join(base_dir, "static", "assets", "spaces", "space-wellness.svg")))
+        self.assertEqual(
+            self.handlers.sanitize_avatar_or_icon_url("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="),
+            "/assets/avatars/avatar-1.svg",
+        )
+        self.assertTrue(
+            self.handlers.sanitize_avatar_or_icon_url("data:image/png;base64,iVBORw0KGgo=").startswith("data:image/png;base64,")
+        )
+
+        # 7. Wildcard cloud/corp suffixes (.onrender.com, .googlers.com, .vercel.app) are NOT auto-trusted
+        for bad_host in ("attacker.onrender.com", "evil.googlers.com", "phish.vercel.app"):
+            st_bad_h, _, _ = self.make_request(
+                "POST",
+                "/api/posts",
+                headers={
+                    "Authorization": maya_hdr["Authorization"],
+                    "Content-Type": "application/json",
+                    "Host": bad_host,
+                    "Origin": f"https://{bad_host}",
+                },
+                body={"title": "Bad host", "theme": "General", "content": "Blocked"},
+            )
+            self.assertEqual(st_bad_h, 400, f"Host {bad_host} should be rejected")
+        self.assertNotIn("https://evil.googlers.com", srv.get_allowed_cors_origins("evil.googlers.com"))
+
 
 
 

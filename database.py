@@ -1782,9 +1782,22 @@ def init_db():
         remote_ok INTEGER DEFAULT 1,
         in_person_ok INTEGER DEFAULT 1,
         preferred_contact_note TEXT DEFAULT '',
+        listed_space_ids TEXT DEFAULT '[]',
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+    """)
+    try:
+        cursor.execute("ALTER TABLE volunteer_profiles ADD COLUMN listed_space_ids TEXT DEFAULT '[]'")
+    except sqlite3.OperationalError:
+        pass
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS app_config (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
     """)
 
@@ -1928,6 +1941,49 @@ def init_db():
             )
         except Exception:
             pass
+
+    # Migrate legacy Unsplash hotlinked avatars & Space icons to self-hosted local SVG assets
+    # (prevents visitor IP leakage to third-party image CDNs and removes external image dependency)
+    try:
+        unsplash_avatar_map = {
+            "photo-1534528741775": "/assets/avatars/avatar-1.svg",
+            "photo-1507003211169": "/assets/avatars/avatar-2.svg",
+            "photo-1573496359142": "/assets/avatars/avatar-3.svg",
+            "photo-1500648767791": "/assets/avatars/avatar-4.svg",
+            "photo-1559839734": "/assets/avatars/avatar-5.svg",
+            "photo-1506794778202": "/assets/avatars/avatar-6.svg",
+            "photo-1580489944761": "/assets/avatars/avatar-7.svg",
+            "photo-1544005313": "/assets/avatars/avatar-8.svg",
+        }
+        cursor.execute("SELECT id, avatar_url FROM users WHERE avatar_url LIKE '%images.unsplash.com%'")
+        for u_row in cursor.fetchall():
+            old_av = str(u_row["avatar_url"] or "")
+            mapped_av = next((v for k, v in unsplash_avatar_map.items() if k in old_av), None)
+            if not mapped_av:
+                mapped_av = f"/assets/avatars/avatar-{((int(u_row['id']) - 1) % 8) + 1}.svg"
+            cursor.execute("UPDATE users SET avatar_url = ? WHERE id = ?", (mapped_av, u_row["id"]))
+
+        unsplash_space_map = {
+            "photo-1529156069898": "/assets/spaces/space-wellness.svg",
+            "photo-1517486808906": "/assets/spaces/space-education.svg",
+            "photo-1593113598332": "/assets/spaces/space-mutual-aid.svg",
+            "photo-1516589178581": "/assets/spaces/space-lifewire.svg",
+            "photo-1505751172876": "/assets/spaces/space-medical.svg",
+            "photo-1527137342181": "/assets/spaces/space-nami.svg",
+            "photo-1466692476868": "/assets/spaces/space-garden.svg",
+            "photo-1522071820081": "/assets/spaces/space-career.svg",
+        }
+        cursor.execute("SELECT id, name, icon_url FROM groups WHERE icon_url LIKE '%images.unsplash.com%'")
+        for g_row in cursor.fetchall():
+            old_ic = str(g_row["icon_url"] or "")
+            gname_l = str(g_row["name"] or "").lower()
+            if "nami" in gname_l:
+                mapped_ic = "/assets/spaces/space-nami.svg"
+            else:
+                mapped_ic = next((v for k, v in unsplash_space_map.items() if k in old_ic), "/assets/spaces/space-wellness.svg")
+            cursor.execute("UPDATE groups SET icon_url = ? WHERE id = ?", (mapped_ic, g_row["id"]))
+    except Exception:
+        pass
 
     # Normalize legacy Space theme tags so every Space matches #group-theme-filter cleanly
     try:
@@ -2119,17 +2175,17 @@ def seed_data(cursor):
     pw_hash = hash_password("password123")
 
     users = [
-        ("maya@gooddeeds.space", "Maya_Lin", pw_hash, "555-0101", "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80", "Youth mentor & software engineer (28). Passionate about closing the STEM education gap and promoting community mental health wellness.", 1),
-        ("marcus@gooddeeds.space", "Marcus_Vance", pw_hash, "555-0102", "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80", "Neighborhood organizer and father of 3 (42). Organizing local weekend cleanups, community food pantries, and mutual aid networks.", 0),
-        ("elena@gooddeeds.space", "Elena_Wellness", pw_hash, "555-0103", "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80", "Licensed mental health counselor (35). Hosting free weekly grounding circles and destigmatizing emotional support for all ages.", 0),
-        ("arthur@gooddeeds.space", "Arthur_74", pw_hash, "", "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=200&q=80", "Retired history teacher (74) leading our senior center bootstrap pilot. Partnering with young volunteers for intergenerational friendship.", 0)
+        ("maya@gooddeeds.space", "Maya_Lin", pw_hash, "555-0101", "/assets/avatars/avatar-1.svg", "Youth mentor & software engineer (28). Passionate about closing the STEM education gap and promoting community mental health wellness.", 1),
+        ("marcus@gooddeeds.space", "Marcus_Vance", pw_hash, "555-0102", "/assets/avatars/avatar-2.svg", "Neighborhood organizer and father of 3 (42). Organizing local weekend cleanups, community food pantries, and mutual aid networks.", 0),
+        ("elena@gooddeeds.space", "Elena_Wellness", pw_hash, "555-0103", "/assets/avatars/avatar-3.svg", "Licensed mental health counselor (35). Hosting free weekly grounding circles and destigmatizing emotional support for all ages.", 0),
+        ("arthur@gooddeeds.space", "Arthur_74", pw_hash, "", "/assets/avatars/avatar-4.svg", "Retired history teacher (74) leading our senior center bootstrap pilot. Partnering with young volunteers for intergenerational friendship.", 0)
     ]
     cursor.executemany("INSERT INTO users (email, username, password_hash, phone, avatar_url, bio, is_site_admin) VALUES (?, ?, ?, ?, ?, ?, ?)", users)
 
     groups = [
-        ("🌱 Mental Health & Peer Listening", "A safe, confidential space for emotional encouragement, stress reduction, and mental health wellness across all walks of life.", json.dumps(["Wellbeing & Care"]), "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=200&q=80"),
-        ("🎓 Education, Tutoring & Skill Share", "Connecting experienced professionals, students, and retirees for academic tutoring, career advice, and mutual skill exchange.", json.dumps(["Skills & Learning", "Community & Action"]), "https://images.unsplash.com/photo-1517486808906-6ca8b3f04846?auto=format&fit=crop&w=200&q=80"),
-        ("🤝 Community Action & Mutual Aid", "Local mutual aid network organizing neighborhood cleanups, food pantries, senior center visits, and volunteer assistance.", json.dumps(["Community & Action", "Inspiring Stories"]), "https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=200&q=80")
+        ("🌱 Mental Health & Peer Listening", "A safe, confidential space for emotional encouragement, stress reduction, and mental health wellness across all walks of life.", json.dumps(["Wellbeing & Care"]), "/assets/spaces/space-wellness.svg"),
+        ("🎓 Education, Tutoring & Skill Share", "Connecting experienced professionals, students, and retirees for academic tutoring, career advice, and mutual skill exchange.", json.dumps(["Skills & Learning", "Community & Action"]), "/assets/spaces/space-education.svg"),
+        ("🤝 Community Action & Mutual Aid", "Local mutual aid network organizing neighborhood cleanups, food pantries, senior center visits, and volunteer assistance.", json.dumps(["Community & Action", "Inspiring Stories"]), "/assets/spaces/space-mutual-aid.svg")
     ]
     cursor.executemany("INSERT INTO groups (name, description, themes, icon_url) VALUES (?, ?, ?, ?)", groups)
 
@@ -2348,13 +2404,25 @@ def seed_demo_volunteers(cursor):
         urow = cursor.fetchone()
         if not urow:
             continue
+        # Only opt-in non-sensitive general Spaces by default (never auto-expose sensitive Spaces)
+        opt_in_spaces = []
+        if email_addr in ("maya@gooddeeds.space", "arthur@gooddeeds.space"):
+            cursor.execute("SELECT id FROM groups WHERE LOWER(name) LIKE '%education%' LIMIT 1")
+            g_opt = cursor.fetchone()
+            if g_opt:
+                opt_in_spaces = [int(g_opt["id"])]
+        elif email_addr == "marcus@gooddeeds.space":
+            cursor.execute("SELECT id FROM groups WHERE LOWER(name) LIKE '%mutual aid%' LIMIT 1")
+            g_opt = cursor.fetchone()
+            if g_opt:
+                opt_in_spaces = [int(g_opt["id"])]
         cursor.execute(
             """
             INSERT OR IGNORE INTO volunteer_profiles
-              (user_id, is_active, headline, help_categories, skills_summary, availability, location_area, remote_ok, in_person_ok, preferred_contact_note)
-            VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+              (user_id, is_active, headline, help_categories, skills_summary, availability, location_area, remote_ok, in_person_ok, preferred_contact_note, listed_space_ids)
+            VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (urow["id"], headline, json.dumps(cats), summary, avail, loc, remote_ok, in_person_ok, note),
+            (urow["id"], headline, json.dumps(cats), summary, avail, loc, remote_ok, in_person_ok, note, json.dumps(opt_in_spaces)),
         )
 
 def format_last_active_date(dt_str: str) -> str:

@@ -45,7 +45,7 @@ class TestAuth(BaseTestCase):
         self.assertIn("error", body)
 
     def test_signup_duplicate_email(self):
-        """Tests signup fails if email already exists."""
+        """Tests signup fails if email already exists without enumerating account existence."""
         # 'maya@gooddeeds.space' is seeded
         signup_data = {
             "email": "maya@gooddeeds.space",
@@ -55,7 +55,7 @@ class TestAuth(BaseTestCase):
         status, _, body = self.make_request("POST", "/api/auth/signup", body=signup_data)
         self.assertEqual(status, 400)
         self.assertIn("error", body)
-        self.assertIn("email", body["error"].lower())
+        self.assertNotIn("already exists", body["error"].lower())
 
     def test_signup_duplicate_username(self):
         """Tests signup fails if username already exists."""
