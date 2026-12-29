@@ -200,10 +200,10 @@ a.sh-action-btn {
 }
 
 .post-content-collapsed {
-  max-height: 7.75rem;
+  max-height: 4.85rem;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, #000000 62%, rgba(0, 0, 0, 0) 100%);
-  mask-image: linear-gradient(to bottom, #000000 62%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000000 58%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, #000000 58%, rgba(0, 0, 0, 0) 100%);
 }
 
 /* Rich Formatted Post Content & Clickable Hyperlinks */
@@ -409,5 +409,34 @@ input[type="search"]::-ms-reveal {
   .sh-entry-card,
   .sh-transcript-row {
     break-inside: avoid;
+  }
+}
+
+/* Mobile collapsible search filters: visible on desktop, toggled on phones (<768px) */
+.gd-filters-toggle {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.75rem;
+  background: #ffffff;
+  font-weight: 800;
+  font-size: 0.875rem;
+  color: #334155;
+  cursor: pointer;
+}
+.gd-filters-toggle:hover {
+  background: #f8fafc;
+}
+@media (max-width: 767px) {
+  .gd-filters-toggle {
+    display: inline-flex;
+  }
+  .gd-filters-collapsible[data-open="false"] {
+    display: none;
   }
 }

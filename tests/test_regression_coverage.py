@@ -3360,12 +3360,12 @@ class TestRegressionCoverage(GoodDeedsTestCase):
 
     def test_long_post_collapsible_full_text_toggle(self):
         """
-        Regression test verifying that long posts collapse cleanly in feed views with a
-        'Click here to see the full text ↓' toggle button ('Show less ↑' when expanded),
+        Regression test verifying that long posts and dense metadata blocks collapse cleanly
+        to ~3 lines in feed views with a 'Read more' toggle button ('Show less' when expanded),
         while direct single-post views (/post/<id>) render expanded automatically:
-        1. expandedLongPosts and thresholds are declared at top-level before initApp().
+        1. expandedLongPosts and 3-line thresholds are declared at top-level before initApp().
         2. isLongPostContent and togglePostFullText exist and are bound on window.
-        3. style.css defines .post-content-collapsed and button.post-expand-btn.
+        3. style.css defines .post-content-collapsed (~3 lines / 4.85rem) and button.post-expand-btn.
         4. loadSingleItemView passes { forceExpandContent: true } to renderFeedCard.
         """
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -3379,14 +3379,19 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertNotEqual(expanded_set_idx, -1)
         self.assertLess(expanded_set_idx, init_idx)
 
+        self.assertIn("const LONG_POST_CHAR_THRESHOLD = 185;", js)
+        self.assertIn("const LONG_POST_LINE_THRESHOLD = 3;", js)
         self.assertIn("function isLongPostContent(", js)
         self.assertIn("window.isLongPostContent = isLongPostContent", js)
         self.assertIn("function togglePostFullText(", js)
         self.assertIn("window.togglePostFullText = togglePostFullText", js)
-        self.assertIn("Click here to see the full text ↓", js)
-        self.assertIn("Show less ↑", js)
+        self.assertIn('"Read more"', js)
+        self.assertIn('"Show less"', js)
+        self.assertIn("post-meta-details-", js)
+        self.assertIn("post-meta-compact-", js)
         self.assertIn("renderFeedCard(data.item, false, { forceExpandContent: true, isSinglePage: true })", js)
         self.assertIn(".post-content-collapsed", css)
+        self.assertIn("max-height: 4.85rem;", css)
         self.assertIn("button.post-expand-btn", css)
 
     def test_conversational_chat_search_interface_and_api(self):
@@ -4933,25 +4938,25 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as fj:
             js = fj.read()
 
-        # 1. Dedicated view-signup section & 2-column visible fields
+        # 1. Dedicated view-signup section with streamlined Email + Password-only form
         self.assertIn('<section id="view-signup"', html)
         self.assertNotIn('<dialog id="modal-signup"', html)
-        self.assertIn("grid-cols-1 md:grid-cols-2", html)
         for required_id in (
             'id="sup-email"',
-            'id="sup-username"',
             'id="sup-pw"',
-            'id="sup-phone"',
-            'id="sup-avatar"',
-            'id="sup-bio"',
+            'id="signup-profile-later-note"',
             'id="btn-google-signup"',
             'id="signup-email-tip"',
             'id="signup-invite-banner"',
             'id="btn-copy-signup-url"',
             'id="nav-signup-link"',
             'id="landing-signup-link"',
+            'id="eprof-username"',
+            'id="eprof-phone"',
         ):
-            self.assertIn(required_id, html, f"Missing {required_id} on dedicated Sign Up page")
+            self.assertIn(required_id, html, f"Missing {required_id} on Sign Up / Edit Profile UI")
+        for removed_signup_field in ('id="sup-username"', 'id="sup-phone"', 'id="sup-avatar"', 'id="sup-bio"'):
+            self.assertNotIn(removed_signup_field, html, f"Signup form should stay minimal without {removed_signup_field}")
 
         # 2. Routing & helper bindings in app.js + HTTP GET /signup SPA fallback
         self.assertIn('"view-signup"', js)
@@ -5548,6 +5553,8 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertNotIn('placeholder="maya@gooddeeds.space"', html)
         self.assertIn('placeholder="you@example.com"', html)
         self.assertIn("function isLocalDevHostname()", js)
+        self.assertIn('h === "gooddeeds.space" || h.endsWith(".gooddeeds.space") || h.endsWith(".onrender.com")', js)
+        self.assertNotIn(".googlers.com", js)
         self.assertIn("function syncDemoLoginBanner()", js)
         self.assertIn("if (!demoLoginEnabled || !isLocalDevHostname())", js)
         self.assertIn('key: SEED_DEMO\n        value: "0"', render_yaml)
@@ -7397,9 +7404,11 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         # Ensure Space detail header stacks action bar cleanly below full-width description
         self.assertIn('id="group-detail-header" class="bg-white p-6 sm:p-8 rounded-3xl border-2 border-stone-200 shadow-sm flex flex-col gap-5"', html)
         self.assertIn("whitespace-nowrap shrink-0\">Space Admin</span>", js)
-        # Ensure secondary landing hero CTA buttons and feed creation bar stay hidden to reduce clutter
-        self.assertIn('id="landing-volunteers-cta" href="/#/volunteers" hidden class="hidden ', html)
-        self.assertIn('id="landing-signup-link" href="/signup" onclick="openSignupPage(); return false;" hidden class="hidden ', html)
+        # Ensure landing hero uses primary 'Join Today' + secondary 'Find or Become a Volunteer' (no 'Explore GoodDeeds.space')
+        # and feed creation bar stays hidden to reduce clutter
+        self.assertNotIn("Explore GoodDeeds.space", html)
+        self.assertIn('id="landing-signup-link" href="/signup" onclick="openSignupPage(); return false;" class="landing-hero-cta ', html)
+        self.assertIn('id="landing-volunteers-cta" href="/#/volunteers" class="landing-hero-cta ', html)
         self.assertIn('id="community-creation-bar" hidden class="hidden ', html)
 
     def test_security_hardening_volunteer_privacy_salt_ip_enum_csp_avatars_hosts(self):
@@ -7573,6 +7582,137 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             )
             self.assertEqual(st_bad_h, 400, f"Host {bad_host} should be rejected")
         self.assertNotIn("https://evil.googlers.com", srv.get_allowed_cors_origins("evil.googlers.com"))
+
+    def test_ux_polish_hero_ctas_minimal_signup_and_scannable_feed_cards(self):
+        """
+        End-to-end regression test covering:
+        1. Landing hero CTAs: 'Join Today' primary button + 'Find or Become a Volunteer' secondary button
+           (replacing 'Explore GoodDeeds.space').
+        2. Minimal Email + Password-only signup: POST /api/auth/signup/send_otp and POST /api/auth/signup
+           succeed with username omitted, auto-generating unique readable starter usernames from email
+           prefixes (deduplicating collisions), and users can later customize username + phone via
+           PUT /api/users/profile (with duplicate username protection).
+        3. Scannable 3-line feed cards: ~3-line collapse with 'Read more'/'Show less' toggle and
+           collapsible contact/audience/geography card on feed views.
+        """
+        from unittest import mock
+
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+        with open(os.path.join(base_dir, "static", "style.css"), "r", encoding="utf-8") as f:
+            css = f.read()
+
+        # 1. Landing Hero CTAs
+        self.assertNotIn("Explore GoodDeeds.space", html)
+        join_pos = html.find('id="landing-signup-link"')
+        vol_pos = html.find('id="landing-volunteers-cta"')
+        self.assertNotEqual(join_pos, -1)
+        self.assertNotEqual(vol_pos, -1)
+        self.assertLess(join_pos, vol_pos, "Join Today should be the primary (first) CTA ahead of Volunteers")
+        self.assertIn("Find or Become a Volunteer", html)
+
+        # 2. Minimal Email + Password-only signup (OTP + registration + collision deduplication)
+        with mock.patch.dict(os.environ, {"ALLOW_UNVERIFIED_TEST_SIGNUP": "0"}):
+            st_otp, _, body_otp = self.make_request(
+                "POST",
+                "/api/auth/signup/send_otp",
+                body={"email": "jordan.river@example.org", "password": "Password123!"},
+            )
+            self.assertEqual(st_otp, 200, f"Email-only OTP send failed: {body_otp}")
+            self.assertTrue(body_otp.get("otp_sent"))
+
+            # Extract the 6-digit OTP code from the simulated outbox email
+            conn = self.database.get_db()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT subject, body FROM email_outbox WHERE LOWER(recipient_email) = 'jordan.river@example.org' ORDER BY id DESC LIMIT 1"
+            )
+            outbox_row = cursor.fetchone()
+            conn.close()
+            self.assertIsNotNone(outbox_row)
+            import re as _re
+            code_match = _re.search(r"\b(\d{6})\b", f"{outbox_row['subject'] or ''} {outbox_row['body'] or ''}")
+            self.assertIsNotNone(code_match)
+            otp_code = code_match.group(1)
+
+            st_reg, _, body_reg = self.make_request(
+                "POST",
+                "/api/auth/signup",
+                body={
+                    "email": "jordan.river@example.org",
+                    "password": "Password123!",
+                    "otp_code": otp_code,
+                    "require_otp": True,
+                    "age_confirmed": True,
+                },
+            )
+            self.assertEqual(st_reg, 201, f"Minimal email+password signup failed: {body_reg}")
+            self.assertEqual(body_reg["user"]["username"], "Jordan_River")
+            self.assertEqual(body_reg["user"]["email_verified"], 1)
+            jordan_hdr = self.get_auth_headers(body_reg["token"])
+
+        # Second user with colliding email local part gets a deduplicated starter handle
+        st_reg2, _, body_reg2 = self.make_request(
+            "POST",
+            "/api/auth/signup",
+            body={"email": "jordan.river@another.org", "password": "Password123!"},
+        )
+        self.assertEqual(st_reg2, 201)
+        self.assertEqual(body_reg2["user"]["username"], "Jordan_River_2")
+
+        # Profile completion: user updates username, phone, bio, avatar after joining
+        st_dup_prof, _, body_dup_prof = self.make_request(
+            "PUT",
+            "/api/users/profile",
+            headers=jordan_hdr,
+            body={"username": "Maya_Lin", "bio": "Updated bio", "avatar_url": "/assets/avatars/avatar-2.svg"},
+        )
+        self.assertEqual(st_dup_prof, 400)
+        self.assertIn("already taken", body_dup_prof.get("error", "").lower())
+
+        st_prof, _, body_prof = self.make_request(
+            "PUT",
+            "/api/users/profile",
+            headers=jordan_hdr,
+            body={
+                "username": "Jordan_Helps",
+                "phone": "425-555-0199",
+                "bio": "Happy to help with tutoring and local mutual aid.",
+                "avatar_url": "/assets/avatars/avatar-3.svg",
+            },
+        )
+        self.assertEqual(st_prof, 200, f"Profile update failed: {body_prof}")
+        self.assertEqual(body_prof["user"]["username"], "Jordan_Helps")
+        self.assertEqual(body_prof["user"]["phone"], "425-555-0199")
+        self.assertEqual(body_prof["user"]["avatar_url"], "/assets/avatars/avatar-3.svg")
+
+        # 3. Scannable 3-line feed card layout & Read more controls
+        self.assertIn("max-height: 4.85rem;", css)
+        self.assertIn("const LONG_POST_CHAR_THRESHOLD = 185;", js)
+        self.assertIn("const LONG_POST_LINE_THRESHOLD = 3;", js)
+        self.assertIn('id="post-meta-details-${item.id}"', js)
+        self.assertIn('id="post-meta-compact-${item.id}"', js)
+        self.assertIn('data-collapsible-body="${isLongBody ? \'1\' : \'0\'}"', js)
+        self.assertNotIn("Click here to see the full text", js)
+
+        # 4. Mobile collapsible filters + auth-aware Join Today CTA + explicit password length hint
+        for prefix in ("landing", "feed"):
+            self.assertIn(f'id="btn-{prefix}-filters-toggle"', html)
+            self.assertIn(f'id="{prefix}-filters-collapsible"', html)
+            self.assertIn(f'id="{prefix}-filters-active-badge"', html)
+            self.assertIn(f"toggleSearchFilters('{prefix}')", html)
+            self.assertIn(f'aria-controls="{prefix}-filters-collapsible"', html)
+        self.assertIn("function toggleSearchFilters(", js)
+        self.assertIn("window.toggleSearchFilters = toggleSearchFilters", js)
+        self.assertIn("function syncMobileFiltersBadge(", js)
+        self.assertIn("window.syncMobileFiltersBadge = syncMobileFiltersBadge", js)
+        self.assertIn("@media (max-width: 767px)", css)
+        self.assertIn('.gd-filters-collapsible[data-open="false"]', css)
+        self.assertIn("landingSignupCta.hidden = Boolean(user);", js)
+        self.assertIn("(at least 6 characters)", html)
 
 
 

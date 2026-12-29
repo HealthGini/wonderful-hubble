@@ -342,6 +342,33 @@ def _should_grant_site_admin_on_registration(cursor, email: str) -> int:
     return 0
 
 
+def _derive_username_base_from_email(email: str) -> str:
+    """Derives a clean, readable starter handle from an email address local part."""
+    local_part = str(email or "").split("@")[0].strip()
+    raw_clean = re.sub(r"[^a-zA-Z0-9_]+", "_", local_part).strip("_")
+    if not raw_clean:
+        return "Member"
+    parts = [p[:1].upper() + p[1:] if p else "" for p in raw_clean.split("_")]
+    base = "_".join(p for p in parts if p)[:28] or "Member"
+    if len(base) < 2:
+        base = f"{base}_member"
+    return base
+
+
+def _generate_unique_username_from_email(cursor, email: str) -> str:
+    """Generates a unique case-insensitive starter username from an email address."""
+    base = _derive_username_base_from_email(email)
+    candidate = base
+    counter = 2
+    while True:
+        cursor.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)", (candidate,))
+        if not cursor.fetchone():
+            return candidate
+        suffix = f"_{counter}"
+        candidate = f"{base[:max(1, 32 - len(suffix))]}{suffix}"
+        counter += 1
+
+
 def get_session_ttl_days() -> int:
     """Returns configured session lifetime in days (defaults to 30 days)."""
     try:
@@ -2655,8 +2682,6 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         if not email or "@" not in email or "." not in email.split("@")[-1]:
             return error_response("Please enter a valid email address.", 400)
-        if not username:
-            return error_response("Please choose a username.", 400)
         if password and len(password) < 6:
             return error_response("Password must be at least 6 characters long.", 400)
 
@@ -2695,10 +2720,11 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                     "message": generic_otp_msg,
                 })
 
-            cursor.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,))
-            if cursor.fetchone():
-                conn.close()
-                return error_response("This username is already taken. Please choose another.", 400)
+            if username:
+                cursor.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,))
+                if cursor.fetchone():
+                    conn.close()
+                    return error_response("This username is already taken. Please choose another.", 400)
 
             otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
             otp_hash = hash_password(otp_code)
@@ -2720,7 +2746,8 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             conn.commit()
             conn.close()
 
-            dispatch_email_template(email, build_signup_otp_email(username, otp_code, 10, base_url))
+            greeting_name = username or _derive_username_base_from_email(email)
+            dispatch_email_template(email, build_signup_otp_email(greeting_name, otp_code, 10, base_url))
             return json_response({
                 "success": True,
                 "otp_sent": True,
@@ -2753,8 +2780,8 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             if keyword in full_signup_text:
                 return error_response(f"Registration blocked by automated safety filter (prohibited phrase: '{keyword}').", 400)
 
-        if not email or not username or not password:
-            return error_response("Email, username, and password are required.")
+        if not email or not password:
+            return error_response("Email and password are required.")
         if body.get("age_confirmed") is False:
             return error_response("You must confirm that you are at least 13 years old to create an account.", 400)
 
@@ -2792,6 +2819,9 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                     return error_response("Invalid 6-digit verification code. Please check your email and try again.", 400)
                 cursor.execute("DELETE FROM signup_email_otps WHERE LOWER(email) = LOWER(?)", (email,))
                 email_verified_val = 1
+
+            if not username:
+                username = _generate_unique_username_from_email(cursor, email)
 
             grant_admin = _should_grant_site_admin_on_registration(cursor, email)
             pw_hash = hash_password(password)
@@ -3449,41 +3479,73 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         if not user:
             return error_response("Login required", 401)
         avatar_url = sanitize_avatar_or_icon_url(body.get("avatar_url", user["avatar_url"]), user["avatar_url"] or "/assets/avatars/avatar-1.svg")
-        bio = body.get("bio", user["bio"]).strip()
+        bio = str(body.get("bio", user["bio"]) or "").strip()
         password = body.get("password", "")
         raw_prefs_update = body.get("email_prefs")
+        new_username = user["username"]
+        if "username" in body and body.get("username") is not None:
+            candidate_uname = str(body.get("username") or "").strip().lstrip("@").strip()
+            if len(candidate_uname) < 2 or len(candidate_uname) > 40:
+                return error_response("Username must be between 2 and 40 characters.", 400)
+            if any(ord(ch) < 32 for ch in candidate_uname) or "<" in candidate_uname or ">" in candidate_uname:
+                return error_response("Username contains unsupported characters.", 400)
+            new_username = candidate_uname
+        new_phone = str(body.get("phone") or "").strip()[:40] if "phone" in body else str(user.get("phone") or "")
+
+        profile_text = f"{new_username} {bio}".lower()
+        for keyword in BLOCKLISTED_KEYWORDS:
+            if keyword in profile_text:
+                return error_response(f"Profile update blocked by automated safety filter (prohibited phrase: '{keyword}').", 400)
 
         conn = get_db()
         cursor = conn.cursor()
-        if password:
-            pw_hash = hash_password(password)
-            cursor.execute("UPDATE users SET avatar_url = ?, bio = ?, password_hash = ? WHERE id = ?", (avatar_url, bio, pw_hash, user["id"]))
-            current_tok, _tok_src = extract_session_token(headers)
-            if current_tok:
-                cursor.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?", (user["id"], current_tok))
+        try:
+            if new_username.lower() != str(user["username"] or "").lower():
+                cursor.execute(
+                    "SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id != ?",
+                    (new_username, user["id"]),
+                )
+                if cursor.fetchone():
+                    conn.close()
+                    return error_response("This username is already taken. Please choose another.", 400)
+            if password:
+                pw_hash = hash_password(password)
+                cursor.execute(
+                    "UPDATE users SET username = ?, phone = ?, avatar_url = ?, bio = ?, password_hash = ? WHERE id = ?",
+                    (new_username, new_phone, avatar_url, bio, pw_hash, user["id"]),
+                )
+                current_tok, _tok_src = extract_session_token(headers)
+                if current_tok:
+                    cursor.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?", (user["id"], current_tok))
+                else:
+                    cursor.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
             else:
-                cursor.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
-        else:
-            cursor.execute("UPDATE users SET avatar_url = ?, bio = ? WHERE id = ?", (avatar_url, bio, user["id"]))
-        if isinstance(raw_prefs_update, dict):
-            merged_prefs = dict(user.get("email_prefs") or DEFAULT_EMAIL_PREFS)
-            for k in DEFAULT_EMAIL_PREFS:
-                if k in raw_prefs_update:
-                    merged_prefs[k] = bool(raw_prefs_update[k])
-            cursor.execute("UPDATE users SET email_prefs = ? WHERE id = ?", (json.dumps(merged_prefs), user["id"]))
-        conn.commit()
-        cursor.execute("""
-            SELECT id, email, username, phone, avatar_url, bio, is_site_admin, oauth_provider, oauth_id,
-                   COALESCE(email_verified, 0) as email_verified, email_prefs
-            FROM users WHERE id = ?
-        """, (user["id"],))
-        updated_user = dict(cursor.fetchone())
-        updated_user["email_prefs"] = parse_user_email_prefs(updated_user.get("email_prefs"))
-        conn.close()
+                cursor.execute(
+                    "UPDATE users SET username = ?, phone = ?, avatar_url = ?, bio = ? WHERE id = ?",
+                    (new_username, new_phone, avatar_url, bio, user["id"]),
+                )
+            if isinstance(raw_prefs_update, dict):
+                merged_prefs = dict(user.get("email_prefs") or DEFAULT_EMAIL_PREFS)
+                for k in DEFAULT_EMAIL_PREFS:
+                    if k in raw_prefs_update:
+                        merged_prefs[k] = bool(raw_prefs_update[k])
+                cursor.execute("UPDATE users SET email_prefs = ? WHERE id = ?", (json.dumps(merged_prefs), user["id"]))
+            conn.commit()
+            cursor.execute("""
+                SELECT id, email, username, phone, avatar_url, bio, is_site_admin, oauth_provider, oauth_id,
+                       COALESCE(email_verified, 0) as email_verified, email_prefs
+                FROM users WHERE id = ?
+            """, (user["id"],))
+            updated_user = dict(cursor.fetchone())
+            updated_user["email_prefs"] = parse_user_email_prefs(updated_user.get("email_prefs"))
+            conn.close()
+        except sqlite3.IntegrityError:
+            conn.close()
+            return error_response("This username is already taken. Please choose another.", 400)
         if password:
             dispatch_email_template(
                 user["email"],
-                build_security_alert_email(user["username"], "Account password updated", base_url),
+                build_security_alert_email(updated_user["username"], "Account password updated", base_url),
             )
         return json_response({"user": updated_user, "success": True})
 

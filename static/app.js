@@ -241,8 +241,8 @@ let lastRecordedPageViewTs = 0;
 // Discussion thread & long post expansion state persistence
 const expandedThreads = new Set();
 const expandedLongPosts = new Set();
-const LONG_POST_CHAR_THRESHOLD = 420;
-const LONG_POST_LINE_THRESHOLD = 5;
+const LONG_POST_CHAR_THRESHOLD = 185;
+const LONG_POST_LINE_THRESHOLD = 3;
 
 // Synchronized startup sequence promise
 let sessionPromise = null;
@@ -611,8 +611,12 @@ let demoLoginEnabled = false;
 let demoLoginStatusChecked = false;
 
 function isLocalDevHostname() {
-  const h = ((typeof window !== "undefined" && window.location && window.location.hostname) || "").toLowerCase();
-  return h === "localhost" || h === "127.0.0.1" || h.endsWith(".local");
+  const loc = (typeof window !== "undefined" && window.location) || {};
+  const h = String(loc.hostname || "").toLowerCase();
+  if (!h || h === "gooddeeds.space" || h.endsWith(".gooddeeds.space") || h.endsWith(".onrender.com")) {
+    return false;
+  }
+  return true;
 }
 
 function syncDemoLoginBanner() {
@@ -1267,6 +1271,13 @@ function updateAuthUI(user) {
   const mobileMenuActions = document.getElementById("mobile-menu-auth-actions");
   if (!guestBox || !userBox) return;
 
+  // Hide the guest-oriented "Join Today" hero CTA once signed in
+  const landingSignupCta = document.getElementById("landing-signup-link");
+  if (landingSignupCta) {
+    landingSignupCta.hidden = Boolean(user);
+    landingSignupCta.classList.toggle("hidden", Boolean(user));
+  }
+
   const modLink = document.getElementById("nav-moderation-link");
   const analyticsLink = document.getElementById("nav-analytics-link");
   const mobileAnalyticsLink = document.getElementById("mobile-nav-analytics-link");
@@ -1456,8 +1467,8 @@ async function resendSignupOtp() {
   const username = usernameEl ? usernameEl.value.trim() : "";
   const password = pwEl ? pwEl.value : "";
   const bio = bioEl ? bioEl.value.trim() : "";
-  if (!email || !username) {
-    showToast("❌ Please enter your email and username first.");
+  if (!email) {
+    showToast("❌ Please enter your email address first.");
     return;
   }
   try {
@@ -1481,12 +1492,17 @@ window.resendSignupOtp = resendSignupOtp;
 async function handleSignup(e) {
   e.preventDefault();
   const emailEl = document.getElementById("sup-email");
+  const usernameEl = document.getElementById("sup-username");
+  const pwEl = document.getElementById("sup-pw");
+  const phoneEl = document.getElementById("sup-phone");
+  const avatarEl = document.getElementById("sup-avatar");
+  const bioEl = document.getElementById("sup-bio");
   const email = emailEl ? emailEl.value.trim() : "";
-  const username = document.getElementById("sup-username").value.trim();
-  const password = document.getElementById("sup-pw").value;
-  const phone = document.getElementById("sup-phone").value.trim();
-  const avatar_url = document.getElementById("sup-avatar").value.trim();
-  const bio = document.getElementById("sup-bio").value.trim();
+  const username = usernameEl ? usernameEl.value.trim() : "";
+  const password = pwEl ? pwEl.value : "";
+  const phone = phoneEl ? phoneEl.value.trim() : "";
+  const avatar_url = avatarEl ? avatarEl.value.trim() : "";
+  const bio = bioEl ? bioEl.value.trim() : "";
   const ageTermsChk = document.getElementById("sup-age-terms-chk");
   if (ageTermsChk && !ageTermsChk.checked) {
     showToast("❌ Please confirm you are at least 13 years old and agree to the Terms & Privacy Policy.");
@@ -1559,7 +1575,7 @@ async function handleSignup(e) {
     updateAuthUI(currentUser);
     const dlgSignup = document.getElementById("modal-signup");
     if (dlgSignup && dlgSignup.close) dlgSignup.close();
-    showToast(`☀️ Welcome to gooddeeds.space, ${currentUser.username}! Your email is verified.`, 6500);
+    showToast(`☀️ Welcome to gooddeeds.space, ${currentUser.username}! Your email is verified — personalize your profile anytime.`, 6500);
     await loadQuickNavGroups();
     navigateTo(consumePostAuthDestination());
   } catch (err) {
@@ -2068,6 +2084,40 @@ function formatSpaceLinkLabel(name) {
 }
 window.formatSpaceLinkLabel = formatSpaceLinkLabel;
 
+function toggleSearchFilters(prefix) {
+  const panel = document.getElementById(`${prefix}-filters-collapsible`);
+  const btn = document.getElementById(`btn-${prefix}-filters-toggle`);
+  if (!panel || !btn) return;
+  const willOpen = panel.getAttribute("data-open") !== "true";
+  panel.setAttribute("data-open", willOpen ? "true" : "false");
+  btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  const chev = document.getElementById(`${prefix}-filters-toggle-chevron`);
+  if (chev) chev.textContent = willOpen ? "▴" : "▾";
+}
+window.toggleSearchFilters = toggleSearchFilters;
+
+function syncMobileFiltersBadge(prefix) {
+  const badge = document.getElementById(`${prefix}-filters-active-badge`);
+  if (!badge) return;
+  let count = 0;
+  if (prefix === "landing") {
+    if (landingCategoryFilter) count += 1;
+    if (landingGroupFilter && landingGroupFilter !== "my_spaces") count += 1;
+    if (landingTypeFilter) count += 1;
+    if (landingThemeFilter) count += 1;
+    if (landingFormatFilter) count += 1;
+  } else {
+    if (currentCategoryFilter) count += 1;
+    if (currentGroupFilter && currentGroupFilter !== "my_spaces") count += 1;
+    if (currentTypeFilter) count += 1;
+    if (currentTheme) count += 1;
+    if (currentFormatFilter) count += 1;
+  }
+  badge.textContent = String(count);
+  badge.classList.toggle("hidden", count === 0);
+}
+window.syncMobileFiltersBadge = syncMobileFiltersBadge;
+
 function isLongPostContent(rawText) {
   const txt = String(rawText || "").trim();
   if (!txt) return false;
@@ -2080,19 +2130,36 @@ window.isLongPostContent = isLongPostContent;
 function togglePostFullText(itemId) {
   const numId = Number(itemId);
   const bodyId = `post-body-content-${numId}`;
+  const kudosBodyId = `kudos-body-content-${numId}`;
+  const metaDetailsId = `post-meta-details-${numId}`;
+  const metaCompactId = `post-meta-compact-${numId}`;
   const labelId = `post-text-toggle-label-${numId}`;
-  const bodyEl = getActiveDomElementById(bodyId);
-  if (!bodyEl) return;
+  const btnId = `btn-toggle-post-text-${numId}`;
 
-  const willExpand = bodyEl.classList.contains("post-content-collapsed");
+  const bodyEls = [...getAllDomElementsById(bodyId), ...getAllDomElementsById(kudosBodyId)];
+  const metaDetailsEls = getAllDomElementsById(metaDetailsId);
+  const metaCompactEls = getAllDomElementsById(metaCompactId);
+  if (bodyEls.length === 0 && metaDetailsEls.length === 0) return;
+
+  const willExpand = !expandedLongPosts.has(numId);
   if (willExpand) {
     expandedLongPosts.add(numId);
-    getAllDomElementsById(bodyId).forEach(el => el.classList.remove("post-content-collapsed"));
-    getAllDomElementsById(labelId).forEach(el => { el.textContent = "Show less ↑"; });
+    bodyEls.forEach(el => el.classList.remove("post-content-collapsed"));
+    metaDetailsEls.forEach(el => el.classList.remove("hidden"));
+    metaCompactEls.forEach(el => el.classList.add("hidden"));
+    getAllDomElementsById(labelId).forEach(el => { el.textContent = "Show less"; });
+    getAllDomElementsById(btnId).forEach(el => el.setAttribute("aria-expanded", "true"));
   } else {
     expandedLongPosts.delete(numId);
-    getAllDomElementsById(bodyId).forEach(el => el.classList.add("post-content-collapsed"));
-    getAllDomElementsById(labelId).forEach(el => { el.textContent = "Click here to see the full text ↓"; });
+    bodyEls.forEach(el => {
+      if (el.getAttribute("data-collapsible-body") === "1") {
+        el.classList.add("post-content-collapsed");
+      }
+    });
+    metaDetailsEls.forEach(el => el.classList.add("hidden"));
+    metaCompactEls.forEach(el => el.classList.remove("hidden"));
+    getAllDomElementsById(labelId).forEach(el => { el.textContent = "Read more"; });
+    getAllDomElementsById(btnId).forEach(el => el.setAttribute("aria-expanded", "false"));
   }
 }
 window.togglePostFullText = togglePostFullText;
@@ -2107,7 +2174,9 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
   const isCompactSearch = Boolean(searchContext && searchContext.isCompactSearch);
   const isCardExpanded = !isCompactSearch || expandAllSearchCards || expandedSearchCards.has(Number(item.id));
   const forceFullPostContent = Boolean(searchContext && searchContext.forceExpandContent);
-  const shouldTruncatePost = !isKudos && !forceFullPostContent && isLongPostContent(item.content);
+  const isLongBody = !forceFullPostContent && isLongPostContent(item.content);
+  const hasPostMeta = !isKudos && Boolean(item.target_audience || item.target_geography || item.contact_info);
+  const shouldTruncatePost = !forceFullPostContent && (isLongBody || hasPostMeta);
   const isPostTextExpanded = !shouldTruncatePost || expandedLongPosts.has(Number(item.id));
   
   const isSinglePage = Boolean(searchContext && searchContext.isSinglePage);
@@ -2136,11 +2205,11 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
   const reactionsHtml = emojis.map(em => {
     const cnt = (item.reactions || {})[em] || 0;
     const isActive = (item.user_reactions || []).includes(em);
-    const btnStyle = isActive ? "bg-amber-500 text-white font-black shadow" : "bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold";
+    const btnStyle = isActive ? "bg-amber-500 text-white font-black shadow-xs" : "bg-stone-100/90 hover:bg-stone-200 text-stone-700 font-bold";
     return `
-      <button type="button" onclick="toggleReaction(${item.id}, '${em}')" class="px-3.5 py-2 rounded-xl text-base transition inline-flex items-center space-x-1.5 touch-target ${btnStyle}" title="React with ${em}">
+      <button type="button" onclick="toggleReaction(${item.id}, '${em}')" class="sh-action-btn px-2.5 py-1 rounded-xl text-sm transition inline-flex items-center space-x-1 ${btnStyle}" title="React with ${em}">
         <span>${em}</span>
-        ${cnt > 0 ? `<span class="text-sm">${cnt}</span>` : ""}
+        ${cnt > 0 ? `<span class="text-xs">${cnt}</span>` : ""}
       </button>
     `;
   }).join("");
@@ -2280,7 +2349,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
   })() : "";
 
   return `
-    <article id="feed-card-${item.id}" ${isCompactSearch ? `data-search-card-id="${item.id}"` : ""} class="bg-white rounded-3xl border border-slate-200/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 ${isCompactSearch && !isCardExpanded ? 'p-4 sm:p-5 space-y-2.5' : 'p-6 sm:p-8 space-y-5'} ${cardClass}">
+    <article id="feed-card-${item.id}" ${isCompactSearch ? `data-search-card-id="${item.id}"` : ""} class="bg-white rounded-3xl border border-slate-200/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 ${isCompactSearch && !isCardExpanded ? 'p-4 sm:p-5 space-y-2.5' : (isSinglePage ? 'p-6 sm:p-8 space-y-5' : 'p-5 sm:p-6 space-y-3.5')} ${cardClass}">
       
       <!-- Single-Row Editorial Type Kicker & Compact Expand Control -->
       <div class="flex items-center justify-between gap-2 pb-2 border-b ${isKudos ? 'border-amber-200/60' : 'border-slate-100'}">
@@ -2298,7 +2367,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
       ${compactSearchHtml}
 
       <!-- Collapsible Full Card Details -->
-      <div id="feed-card-details-${item.id}" class="${isCompactSearch && !isCardExpanded ? 'hidden ' : ''}space-y-5">
+      <div id="feed-card-details-${item.id}" class="${isCompactSearch && !isCardExpanded ? 'hidden ' : ''}${isSinglePage ? 'space-y-5' : 'space-y-3.5'}">
 
       <!-- Author & Recipient Banner -->
       <div class="${isCompactSearch ? 'hidden ' : ''}flex flex-wrap justify-between items-center gap-4">
@@ -2342,30 +2411,44 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
       </div>
 
       <!-- Main Body Content -->
-      <div class="space-y-3">
-        ${!isKudos && item.title && !isCompactSearch ? (isSinglePage ? `<h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">${escapeHtml(item.title)}</h1>` : `<h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight"><a href="${itemLink}" class="hover:text-indigo-600 transition">${escapeHtml(item.title)}</a></h2>`) : ""}
+      <div class="space-y-2.5">
+        ${!isKudos && item.title && !isCompactSearch ? (isSinglePage ? `<h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">${escapeHtml(item.title)}</h1>` : `<h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight leading-snug"><a href="${itemLink}" class="hover:text-teal-700 transition">${escapeHtml(item.title)}</a></h2>`) : ""}
         ${isKudos ? `
-          <div class="bg-amber-100/40 border border-amber-300/80 rounded-2xl p-4 sm:p-5 text-slate-900 text-lg font-semibold leading-relaxed shadow-xs break-words flex items-start gap-2.5">
-            <span class="text-amber-500 font-serif text-3xl leading-none select-none shrink-0 mt-0.5" aria-hidden="true">“</span>
-            <div id="kudos-body-content-${item.id}" class="post-rich-content kudos-rich-content flex-1 min-w-0">${renderFormattedPostContent(escapeHtml(item.content))}</div>
+          <div class="space-y-1.5">
+            <div class="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-3.5 sm:p-4 text-slate-900 text-[15px] sm:text-base font-semibold leading-relaxed shadow-2xs break-words flex items-start gap-2.5">
+              <span class="text-amber-500 font-serif text-3xl leading-none select-none shrink-0 mt-0.5" aria-hidden="true">“</span>
+              <div id="kudos-body-content-${item.id}" data-collapsible-body="${isLongBody ? '1' : '0'}" class="post-rich-content ${isLongBody && !isPostTextExpanded ? 'post-content-collapsed ' : ''}kudos-rich-content flex-1 min-w-0">${renderFormattedPostContent(escapeHtml(item.content))}</div>
+            </div>
+            ${shouldTruncatePost ? `
+              <button type="button" id="btn-toggle-post-text-${item.id}" onclick="togglePostFullText(${item.id})" aria-expanded="${isPostTextExpanded ? 'true' : 'false'}" class="post-expand-btn inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-amber-900 hover:bg-amber-50 text-xs font-extrabold underline underline-offset-2 transition cursor-pointer">
+                <span id="post-text-toggle-label-${item.id}">${isPostTextExpanded ? "Show less" : "Read more"}</span>
+              </button>
+            ` : ""}
           </div>
         ` : `
           ${(item.event_date || rawEventTime) ? `
-            <div class="inline-flex flex-wrap items-center gap-2 px-3.5 py-1.5 rounded-xl bg-rose-50 text-rose-900 border border-rose-200 text-xs font-extrabold">
-              ${item.event_date ? `<span>📅 Event Date: ${escapeHtml(item.event_date)}</span>` : ""}
+            <div class="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-xl bg-rose-50 text-rose-900 border border-rose-200 text-xs font-extrabold">
+              ${item.event_date ? `<span>📅 ${escapeHtml(item.event_date)}</span>` : ""}
               ${rawEventTime ? `<span>${item.event_date ? "• " : ""}🕒 ${escapeHtml(rawEventTime)}</span>` : ""}
             </div>
           ` : ""}
           <div class="space-y-1.5">
-            <div id="post-body-content-${item.id}" class="post-rich-content ${!isPostTextExpanded ? 'post-content-collapsed ' : ''}text-slate-700 text-lg font-medium leading-relaxed break-words">${renderFormattedPostContent(escapeHtml(item.content))}</div>
+            <div id="post-body-content-${item.id}" data-collapsible-body="${isLongBody ? '1' : '0'}" class="post-rich-content ${isLongBody && !isPostTextExpanded ? 'post-content-collapsed ' : ''}text-slate-700 text-[15px] sm:text-base font-medium leading-relaxed break-words">${renderFormattedPostContent(escapeHtml(item.content))}</div>
+            ${hasPostMeta && !forceFullPostContent ? `
+              <div id="post-meta-compact-${item.id}" class="${isPostTextExpanded ? 'hidden ' : ''}flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-stone-600 pt-0.5">
+                ${item.target_geography ? `<span class="truncate max-w-xs">📍 ${escapeHtml(item.target_geography)}</span>` : ""}
+                ${item.target_audience ? `<span class="truncate max-w-xs">👥 ${escapeHtml(item.target_audience)}</span>` : ""}
+                ${item.contact_info ? `<span class="text-teal-800 font-bold">📇 Contact included</span>` : ""}
+              </div>
+            ` : ""}
             ${shouldTruncatePost ? `
-              <button type="button" id="btn-toggle-post-text-${item.id}" onclick="togglePostFullText(${item.id})" class="post-expand-btn inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-indigo-50/80 hover:bg-indigo-100 text-indigo-700 hover:text-indigo-900 border border-indigo-200/80 text-xs sm:text-sm font-extrabold transition cursor-pointer">
-                <span id="post-text-toggle-label-${item.id}">${isPostTextExpanded ? "Show less ↑" : "Click here to see the full text ↓"}</span>
+              <button type="button" id="btn-toggle-post-text-${item.id}" onclick="togglePostFullText(${item.id})" aria-expanded="${isPostTextExpanded ? 'true' : 'false'}" class="post-expand-btn inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-teal-800 hover:bg-teal-50 text-xs font-extrabold underline underline-offset-2 transition cursor-pointer">
+                <span id="post-text-toggle-label-${item.id}">${isPostTextExpanded ? "Show less" : "Read more"}</span>
               </button>
             ` : ""}
           </div>
-          ${(item.target_audience || item.target_geography || item.contact_info) ? `
-            <div class="mt-3 p-3.5 sm:p-4 rounded-2xl bg-indigo-50/50 border border-indigo-100/90 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          ${hasPostMeta ? `
+            <div id="post-meta-details-${item.id}" class="${!isPostTextExpanded ? 'hidden ' : ''}mt-2.5 p-3.5 sm:p-4 rounded-2xl bg-indigo-50/50 border border-indigo-100/90 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               ${item.target_audience ? `
                 <div class="flex flex-col gap-0.5">
                   <span class="font-extrabold uppercase tracking-wider text-[10px] text-indigo-600">👥 Target Audience</span>
@@ -2428,13 +2511,13 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
       </div>
 
       <!-- Comments Stream & Authoring Input -->
-      <div class="bg-stone-100/70 !mt-2 py-1 px-3 sm:py-1.5 sm:px-4 rounded-xl border border-stone-200 space-y-3">
-        <button type="button" onclick="toggleCommentsStream(${item.id})" class="w-full flex justify-between items-center text-sm font-black text-stone-500 uppercase tracking-wider hover:text-stone-850 transition touch-target">
+      <div class="bg-stone-50/90 !mt-2 py-1 px-3 sm:py-1.5 sm:px-3.5 rounded-xl border border-stone-200/80 space-y-2.5">
+        <button type="button" onclick="toggleCommentsStream(${item.id})" class="sh-action-btn w-full flex justify-between items-center text-xs font-extrabold text-stone-600 uppercase tracking-wider hover:text-stone-900 transition">
           <span class="flex items-center space-x-1.5">
             <span>💬 Community Discussion</span>
-            <span class="bg-stone-200 text-stone-700 px-2 py-0.5 rounded-full text-xs font-extrabold">${commentsCount}</span>
+            <span class="bg-stone-200/90 text-stone-700 px-2 py-0.5 rounded-full text-[11px] font-extrabold">${commentsCount}</span>
           </span>
-          <span id="comments-toggle-icon-${item.id}" class="text-xs text-amber-700 hover:underline">
+          <span id="comments-toggle-icon-${item.id}" class="text-xs text-teal-800 hover:underline">
             ${toggleIconText}
           </span>
         </button>
@@ -2511,6 +2594,7 @@ async function loadPlatformStats() {
 window.loadPlatformStats = loadPlatformStats;
 
 async function loadLandingPreview(isLoadMore = false) {
+  syncMobileFiltersBadge("landing");
   const container = document.getElementById("landing-public-feed-preview") || document.getElementById("landing-preview-feed");
   const loadMoreContainer = document.getElementById("landing-load-more-container");
   if (!container) return;
@@ -2614,6 +2698,7 @@ async function loadFeed(isLoadMore = false, isReload = false) {
   if (sessionPromise) {
     try { await sessionPromise; } catch (_) {}
   }
+  syncMobileFiltersBadge("feed");
   checkPendingInvitations();
   const container = document.getElementById("feed-items-container");
   const loadMoreContainer = document.getElementById("feed-load-more-container");
@@ -6055,8 +6140,12 @@ function openEditProfileModal() {
 
 function populateEditProfileModal() {
   if (!currentUser) return;
+  const unameEl = document.getElementById("eprof-username");
+  if (unameEl) unameEl.value = currentUser.username || "";
   document.getElementById("eprof-avatar").value = currentUser.avatar_url;
   document.getElementById("eprof-bio").value = currentUser.bio || "";
+  const phoneEl = document.getElementById("eprof-phone");
+  if (phoneEl) phoneEl.value = currentUser.phone || "";
   const pwEl = document.getElementById("eprof-pw");
   if (pwEl) pwEl.value = "";
 
@@ -6126,6 +6215,10 @@ window.triggerSampleWeeklyDigest = triggerSampleWeeklyDigest;
 
 async function handleProfileUpdate(e) {
   e.preventDefault();
+  const unameEl = document.getElementById("eprof-username");
+  const phoneEl = document.getElementById("eprof-phone");
+  const username = unameEl ? unameEl.value.trim() : undefined;
+  const phone = phoneEl ? phoneEl.value.trim() : undefined;
   const avatar_url = document.getElementById("eprof-avatar").value.trim();
   const bio = document.getElementById("eprof-bio").value.trim();
   const password = document.getElementById("eprof-pw").value;
@@ -6140,9 +6233,12 @@ async function handleProfileUpdate(e) {
   };
 
   try {
+    const payload = { avatar_url, bio, password, email_prefs };
+    if (username !== undefined) payload.username = username;
+    if (phone !== undefined) payload.phone = phone;
     const data = await apiFetch("/users/profile", {
       method: "PUT",
-      body: JSON.stringify({ avatar_url, bio, password, email_prefs })
+      body: JSON.stringify(payload)
     });
     currentUser = data.user;
     updateAuthUI(currentUser);
