@@ -1243,10 +1243,10 @@ def build_moderation_action_email(
         accent = "slate"
         paragraphs = [
             f"Following a community report review, a moderator removed your {target_type.lower()} because it did not align with GoodDeeds Community Standards.",
-            "Please review our Community Standards to help keep our Spaces safe, constructive, and welcoming for everyone.",
+            "Please review our Community Guidelines to help keep our Spaces safe, constructive, and welcoming for everyone.",
         ]
-        cta_label = "View Community Standards ↗"
-        cta_url = f"{clean_base}/#/"
+        cta_label = "View Community Guidelines ↗"
+        cta_url = f"{clean_base}/#/guidelines"
 
     quote_txt = f"Moderation note: {reason}" if reason else ""
     text_body = (

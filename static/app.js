@@ -395,17 +395,97 @@ function renderFormattedTimeTag(rawTs) {
 }
 window.renderFormattedTimeTag = renderFormattedTimeTag;
 
-function closeAllHeaderDropdowns() {
-  const quickDropdown = document.getElementById("quick-nav-dropdown") || document.querySelector("#quick-nav-container div");
-  const spacesBtn = document.getElementById("spaces-menu-btn") || document.querySelector("#quick-nav-container button");
-  if (quickDropdown) {
-    quickDropdown.classList.add("hidden");
-    quickDropdown.style.display = "none";
+const _headerDropdownCloseTimers = new WeakMap();
+
+function _setHeaderDropdownOpen(groupEl, isOpen) {
+  if (!groupEl) return;
+  const existingTimer = _headerDropdownCloseTimers.get(groupEl);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    _headerDropdownCloseTimers.delete(groupEl);
   }
-  if (spacesBtn) spacesBtn.setAttribute("aria-expanded", "false");
+  const panel = groupEl.querySelector(".nav-dropdown-panel");
+  const btn = groupEl.querySelector("button[aria-haspopup='true']");
+  groupEl.classList.toggle("nav-dropdown-open", isOpen);
+  if (panel) {
+    if (isOpen) {
+      panel.style.display = "";
+      panel.classList.remove("hidden");
+    } else {
+      panel.classList.add("hidden");
+      panel.style.display = "";
+    }
+  }
+  if (btn) btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+}
+
+function initHeaderDropdownHoverIntent() {
+  const groups = Array.from(document.querySelectorAll(".nav-dropdown-group"));
+  groups.forEach(groupEl => {
+    groupEl.addEventListener("mouseenter", () => {
+      const t = _headerDropdownCloseTimers.get(groupEl);
+      if (t) {
+        clearTimeout(t);
+        _headerDropdownCloseTimers.delete(groupEl);
+      }
+      groups.forEach(other => {
+        if (other !== groupEl) _setHeaderDropdownOpen(other, false);
+      });
+      _setHeaderDropdownOpen(groupEl, true);
+    });
+    groupEl.addEventListener("mouseleave", () => {
+      const existing = _headerDropdownCloseTimers.get(groupEl);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        _headerDropdownCloseTimers.delete(groupEl);
+        if (!groupEl.matches(":hover")) {
+          _setHeaderDropdownOpen(groupEl, false);
+        }
+      }, 180);
+      _headerDropdownCloseTimers.set(groupEl, timer);
+    });
+  });
+
+  [["kudos-hub-container", "kudos-menu-btn"], ["posts-hub-container", "posts-menu-btn"]].forEach(([cId, bId]) => {
+    const cEl = document.getElementById(cId);
+    const bEl = document.getElementById(bId);
+    if (cEl && bEl) {
+      bEl.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const willOpen = !cEl.classList.contains("nav-dropdown-open");
+        groups.forEach(other => {
+          if (other !== cEl) _setHeaderDropdownOpen(other, false);
+        });
+        _setHeaderDropdownOpen(cEl, willOpen);
+      });
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllHeaderDropdowns();
+  });
+}
+
+function closeAllHeaderDropdowns() {
+  document.querySelectorAll(".nav-dropdown-group").forEach(groupEl => {
+    const t = _headerDropdownCloseTimers.get(groupEl);
+    if (t) {
+      clearTimeout(t);
+      _headerDropdownCloseTimers.delete(groupEl);
+    }
+    groupEl.classList.remove("nav-dropdown-open");
+    const panel = groupEl.querySelector(".nav-dropdown-panel");
+    const btn = groupEl.querySelector("button[aria-haspopup='true']");
+    if (panel) {
+      panel.classList.add("hidden");
+      panel.style.display = "none";
+      setTimeout(() => {
+        if (!groupEl.classList.contains("nav-dropdown-open")) panel.style.display = "";
+      }, 220);
+    }
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  });
   closeProfileDropdown();
-  const notifMenu = document.getElementById("notifications-dropdown-menu");
-  if (notifMenu) notifMenu.classList.add("hidden");
   closeMobileMenu();
 }
 window.closeAllHeaderDropdowns = closeAllHeaderDropdowns;
@@ -542,47 +622,27 @@ function setupEventListeners() {
     });
   }
 
-  // Close Quick Nav and Profile dropdowns when clicking outside
+  // Close header dropdowns when clicking outside
   document.addEventListener("click", (e) => {
-    const quickContainer = document.getElementById("quick-nav-container");
-    if (quickContainer && !quickContainer.contains(e.target)) {
-      const dropdown = document.getElementById("quick-nav-dropdown") || quickContainer.querySelector("div");
-      const btn = document.getElementById("spaces-menu-btn") || quickContainer.querySelector("button");
-      if (dropdown) {
-        dropdown.classList.add("hidden");
-        dropdown.style.display = "";
-      }
-      if (btn) btn.setAttribute("aria-expanded", "false");
-    }
-    const profileContainer = document.getElementById("profile-menu-container");
-    if (profileContainer && !profileContainer.contains(e.target)) {
-      closeProfileDropdown();
-    }
-  });
-
-  const quickContainerEl = document.getElementById("quick-nav-container");
-  if (quickContainerEl) {
-    quickContainerEl.addEventListener("mouseleave", () => {
-      const dropdown = document.getElementById("quick-nav-dropdown") || quickContainerEl.querySelector("div");
-      if (dropdown) dropdown.style.display = "";
-      const btn = document.getElementById("spaces-menu-btn") || quickContainerEl.querySelector("button");
-      if (btn && dropdown && dropdown.classList.contains("hidden")) {
-        btn.setAttribute("aria-expanded", "false");
+    document.querySelectorAll(".nav-dropdown-group").forEach(groupEl => {
+      if (!groupEl.contains(e.target)) {
+        _setHeaderDropdownOpen(groupEl, false);
       }
     });
-  }
+  });
+
+  initHeaderDropdownHoverIntent();
 
   const quickBtn = document.getElementById("spaces-menu-btn") || document.querySelector("#quick-nav-container button");
   if (quickBtn) {
     quickBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const dropdown = document.getElementById("quick-nav-dropdown") || document.querySelector("#quick-nav-container div");
-      if (dropdown) {
-        dropdown.style.display = "";
-        const willOpen = dropdown.classList.contains("hidden");
-        dropdown.classList.toggle("hidden");
-        quickBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
-      }
+      const quickGroup = document.getElementById("quick-nav-container");
+      const willOpen = quickGroup ? !quickGroup.classList.contains("nav-dropdown-open") : false;
+      document.querySelectorAll(".nav-dropdown-group").forEach(other => {
+        if (other !== quickGroup) _setHeaderDropdownOpen(other, false);
+      });
+      _setHeaderDropdownOpen(quickGroup, willOpen);
     });
   }
 
@@ -635,10 +695,12 @@ async function handleRoute() {
   }
   const rawPathname = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
   if ((!window.location.hash || window.location.hash === "#" || window.location.hash === "#/") &&
-      (rawPathname === "/signup" || rawPathname === "/join" || rawPathname === "/register" ||
+      (rawPathname === "/signup" || rawPathname === "/join" || rawPathname === "/register" || rawPathname === "/guidelines" ||
        rawPathname === "/give-kudos" || rawPathname === "/send-kudos" || rawPathname === "/volunteers" ||
        rawPathname === "/analytics" || rawPathname === "/service-hours" || rawPathname.startsWith("/verify-hours/"))) {
-    const routeBase = rawPathname === "/volunteers"
+    const routeBase = rawPathname === "/guidelines"
+      ? "/guidelines"
+      : rawPathname === "/volunteers"
       ? "/volunteers"
       : (rawPathname === "/analytics"
           ? "/analytics"
@@ -660,6 +722,14 @@ async function handleRoute() {
   const qIdx = rawRoute.indexOf("?");
   const path = qIdx === -1 ? rawRoute : rawRoute.slice(0, qIdx);
   const hashParams = new URLSearchParams(qIdx === -1 ? "" : rawRoute.slice(qIdx + 1));
+
+  // Shareable link (also used in moderation emails): load home/feed behind the guidelines dialog.
+  if (path === "/guidelines") {
+    try { window.history.replaceState(null, "", "/#/"); } catch (_) { window.location.hash = "#/"; }
+    await handleRoute();
+    openModal("modal-guidelines");
+    return;
+  }
 
   closeAllHeaderDropdowns();
   hideAllViews();
@@ -6090,6 +6160,7 @@ async function loadUserProfile(targetId) {
               ${vp.location_area ? `<span>📌 ${escapeHtml(vp.location_area)}</span>` : ""}
               ${modeBadges}
             </div>
+            ${currentUser && !isSelf ? `<div class="pt-2 border-t border-stone-100"><button type="button" onclick="openReportModal('VOLUNTEER', ${Number(u.id)})" class="text-xs font-bold text-stone-600 hover:text-red-700 inline-flex items-center gap-1 touch-target"><span aria-hidden="true">🚩</span><span>Report this listing</span></button></div>` : ""}
           </div>
         `;
       } else if (isSelf) {
@@ -7575,16 +7646,23 @@ function closeMobileMenu() {
 
 function toggleProfileDropdown(e) {
   if (e && e.stopPropagation) e.stopPropagation();
+  const groupEl = document.getElementById("profile-menu-container");
   const dropdown = document.getElementById("profile-dropdown-menu");
-  const btn = document.getElementById("profile-menu-btn");
-  if (dropdown) {
-    const willOpen = dropdown.classList.contains("hidden");
-    dropdown.classList.toggle("hidden");
-    if (btn) btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  if (groupEl && dropdown) {
+    const willOpen = !groupEl.classList.contains("nav-dropdown-open") || dropdown.classList.contains("hidden");
+    document.querySelectorAll(".nav-dropdown-group").forEach(other => {
+      if (other !== groupEl) _setHeaderDropdownOpen(other, false);
+    });
+    _setHeaderDropdownOpen(groupEl, willOpen);
   }
 }
 
 function closeProfileDropdown() {
+  const groupEl = document.getElementById("profile-menu-container");
+  if (groupEl) {
+    _setHeaderDropdownOpen(groupEl, false);
+    return;
+  }
   const dropdown = document.getElementById("profile-dropdown-menu");
   const btn = document.getElementById("profile-menu-btn");
   if (dropdown) dropdown.classList.add("hidden");
@@ -8742,11 +8820,25 @@ function openReportModal(targetType, targetId) {
   const typeEl = document.getElementById("report-target-type");
   const idEl = document.getElementById("report-target-id");
   const notesEl = document.getElementById("report-notes");
+  const reasonEl = document.getElementById("report-reason");
   if (typeEl) typeEl.value = targetType;
   if (idEl) idEl.value = targetId;
   if (notesEl) notesEl.value = "";
+  if (reasonEl) reasonEl.value = "";
+  onReportReasonChange("");
   openModal("modal-report-content");
 }
+
+function onReportReasonChange(reason) {
+  const note = document.getElementById("report-safety-note");
+  if (!note) return;
+  const urgent = String(reason || "").toLowerCase().startsWith("safety concern");
+  note.classList.toggle("border-red-300", urgent);
+  note.classList.toggle("bg-red-50", urgent);
+  note.classList.toggle("border-stone-200", !urgent);
+  note.classList.toggle("bg-stone-50", !urgent);
+}
+window.onReportReasonChange = onReportReasonChange;
 
 async function submitContentReport(e) {
   e.preventDefault();
@@ -8754,9 +8846,15 @@ async function submitContentReport(e) {
   const targetId = document.getElementById("report-target-id").value;
   const reason = document.getElementById("report-reason").value;
   const notes = document.getElementById("report-notes").value;
+  if (!reason) {
+    showToast("Please choose a reason for your report.");
+    return;
+  }
+  const submitBtn = document.getElementById("btn-submit-report");
+  if (submitBtn) submitBtn.disabled = true;
 
   try {
-    await apiFetch("/reports", {
+    const data = await apiFetch("/reports", {
       method: "POST",
       body: JSON.stringify({
         target_type: targetType,
@@ -8766,9 +8864,13 @@ async function submitContentReport(e) {
       })
     });
     closeModal("modal-report-content");
-    showToast("🚩 Thank you. Your report has been submitted to the moderation team.");
+    showToast(data && data.already_reported
+      ? "🚩 " + (data.message || "You've already reported this.")
+      : "🚩 Thank you. Your report has been submitted to the moderation team.");
   } catch (err) {
     showToast("❌ " + err.message);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -8790,18 +8892,33 @@ async function loadModerationQueue() {
       return;
     }
 
+    const typeLabels = {
+      POST: "Post",
+      KUDOS: "Kudos",
+      COMMENT: "Comment",
+      CHAT: "Chat message",
+      VOLUNTEER: "Volunteer listing",
+      VOLUNTEER_REQUEST: "Volunteer request"
+    };
+
     container.innerHTML = reports.map(rep => {
       const isPending = rep.status === "PENDING";
+      const isUrgent = Boolean(rep.is_urgent) && isPending;
+      const typeLabel = typeLabels[rep.target_type] || rep.target_type;
+      const removeLabel = rep.target_type === "VOLUNTEER"
+        ? "🗑️ Remove Listing"
+        : (rep.target_type === "VOLUNTEER_REQUEST" ? "🗑️ Delete Request" : "🗑️ Delete Content");
       const statusBadge = isPending
         ? `<span class="px-3 py-1 bg-amber-100 text-amber-900 font-black text-xs rounded-full uppercase">⏳ Pending Review</span>`
         : `<span class="px-3 py-1 bg-stone-200 text-stone-700 font-bold text-xs rounded-full uppercase">✓ ${rep.status}</span>`;
 
       return `
-        <div class="bg-white p-6 rounded-3xl border-2 ${isPending ? "border-amber-300 shadow-md" : "border-stone-200 opacity-75"} flex flex-col md:flex-row justify-between gap-6">
+        <div class="bg-white p-6 rounded-3xl border-2 ${isUrgent ? "border-red-400 shadow-md" : (isPending ? "border-amber-300 shadow-md" : "border-stone-200 opacity-75")} flex flex-col md:flex-row justify-between gap-6">
           <div class="space-y-2 flex-1">
             <div class="flex flex-wrap items-center gap-2">
+              ${isUrgent ? `<span class="px-3 py-1 bg-red-600 text-white font-black text-xs rounded-full uppercase">🚨 Safety concern</span>` : ""}
               ${statusBadge}
-              <span class="px-3 py-1 bg-indigo-50 text-indigo-800 font-bold text-xs rounded-full border border-indigo-200">Type: ${escapeHtml(rep.target_type)} #${rep.target_id}</span>
+              <span class="px-3 py-1 bg-indigo-50 text-indigo-800 font-bold text-xs rounded-full border border-indigo-200">${escapeHtml(typeLabel)} #${rep.target_id}</span>
               <span class="text-xs text-stone-400 font-bold">Reported by @${escapeHtml(rep.reporter_name || "member")} • ${escapeHtml(rep.created_at)}</span>
             </div>
             <div class="text-lg font-black text-stone-900">${escapeHtml(rep.reason)}</div>
@@ -8814,7 +8931,7 @@ async function loadModerationQueue() {
           ${isPending ? `
             <div class="flex flex-col gap-2 shrink-0 justify-center">
               <button onclick="resolveReport(${rep.id}, 'DISMISS')" class="px-5 py-2.5 bg-stone-200 hover:bg-stone-300 text-stone-800 font-bold text-xs rounded-xl transition touch-target">✅ Dismiss Report</button>
-              <button onclick="resolveReport(${rep.id}, 'DELETE_CONTENT')" class="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition touch-target">🗑️ Delete Content</button>
+              <button onclick="resolveReport(${rep.id}, 'DELETE_CONTENT')" class="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl transition touch-target">${removeLabel}</button>
               <button onclick="resolveReport(${rep.id}, 'BAN_AUTHOR')" class="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl transition touch-target">🚫 Delete & Ban Author</button>
             </div>
           ` : ""}
@@ -8867,10 +8984,19 @@ function stopNotificationsPolling() {
   }
 }
 
-function toggleNotificationsDropdown() {
+function toggleNotificationsDropdown(e) {
+  if (e && e.stopPropagation) e.stopPropagation();
+  const groupEl = document.getElementById("nav-notifications-container");
   const menu = document.getElementById("notifications-dropdown-menu");
-  if (!menu) return;
-  menu.classList.toggle("hidden");
+  if (groupEl && menu) {
+    const willOpen = !groupEl.classList.contains("nav-dropdown-open") || menu.classList.contains("hidden");
+    document.querySelectorAll(".nav-dropdown-group").forEach(other => {
+      if (other !== groupEl) _setHeaderDropdownOpen(other, false);
+    });
+    _setHeaderDropdownOpen(groupEl, willOpen);
+  } else if (menu) {
+    menu.classList.toggle("hidden");
+  }
 }
 
 async function loadNotifications(showToastForNew = false) {
@@ -9656,8 +9782,9 @@ function renderVolunteersGrid(list) {
           ${spacePills ? `<div class="flex flex-wrap gap-1.5 pt-0.5">${spacePills}</div>` : ""}
         </div>
 
-        <div class="pt-1">
+        <div class="pt-1 space-y-1.5">
           ${ctaHtml}
+          ${isSelf ? "" : `<button type="button" onclick="openReportModal('VOLUNTEER', ${Number(v.user_id)})" class="w-full text-xs font-bold text-stone-600 hover:text-red-700 inline-flex items-center justify-center gap-1 touch-target" aria-label="Report ${escapeHtml(v.username)}'s volunteer listing"><span aria-hidden="true">🚩</span><span>Report this listing</span></button>`}
         </div>
       </article>
     `;
@@ -9714,8 +9841,9 @@ async function loadMyVolunteerConnections() {
             <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'decline')" class="chat-chip-btn px-3 py-1 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-700 font-bold text-xs transition">Decline</button>
           ` : ""}
           ${c.status === "ACCEPTED" ? `
-            <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'complete')" class="chat-chip-btn px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs transition">🌟 Mark Completed</button>
+            <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'complete')" class="chat-chip-btn px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs transition">✅ Mark Completed</button>
           ` : ""}
+          <button type="button" onclick="openReportModal('VOLUNTEER_REQUEST', ${Number(c.id)})" class="ml-auto text-xs font-bold text-stone-600 hover:text-red-700 inline-flex items-center gap-1 touch-target" aria-label="Report this request"><span aria-hidden="true">🚩</span><span>Report</span></button>
         </div>
       </div>
     `).join("");

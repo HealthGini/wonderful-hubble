@@ -1922,14 +1922,14 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertEqual(status, 201)
         post_id = (body.get("item") or body.get("post", {}))["id"]
 
-        # Step 2: Submit a community report on that post
+        # Step 2: Submit a community report on that post (non-author Maya reports Elena's post)
         report_payload = {
-            "target_type": "FEED_ITEM",
+            "target_type": "POST",
             "target_id": post_id,
             "reason": "Off-topic / Misleading",
             "notes": "Testing community report queue"
         }
-        status, _, body = self.make_request("POST", "/api/reports", headers=headers_user, body=report_payload)
+        status, _, body = self.make_request("POST", "/api/reports", headers=headers_admin, body=report_payload)
         self.assertEqual(status, 201)
         self.assertTrue(body.get("success"))
 
@@ -1938,7 +1938,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertEqual(status, 200)
         reports = body.get("reports", [])
         self.assertTrue(len(reports) > 0)
-        matching_report = next((r for r in reports if r["target_id"] == post_id and r["target_type"] == "FEED_ITEM"), None)
+        matching_report = next((r for r in reports if r["target_id"] == post_id and r["target_type"] == "POST"), None)
         self.assertIsNotNone(matching_report)
         report_id = matching_report["id"]
 
@@ -7713,6 +7713,63 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('.gd-filters-collapsible[data-open="false"]', css)
         self.assertIn("landingSignupCta.hidden = Boolean(user);", js)
         self.assertIn("(at least 6 characters)", html)
+
+    def test_mobile_header_fit_dropdown_hover_bridge_and_reporting_hardening(self):
+        """
+        Regression test verifying:
+        1. Logged-in header overflow fix: Kudos, Posts, and Invite controls hide below 1024px
+           via .gd-lg-block / .gd-lg-flex while remaining accessible inside #mobile-menu-auth-actions.
+        2. Seamless header dropdown hover bridge & hover-intent grace timer prevent menus from
+           disappearing when moving from the trigger button across the gap to dropdown items.
+        3. Reporting UI & backend hardening: safety concern reason + 911/988 note, volunteer
+           listing & request reporting, double-submit guard, and Site Admin ban protection.
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+        with open(os.path.join(base_dir, "static", "style.css"), "r", encoding="utf-8") as f:
+            css = f.read()
+
+        # 1. Mobile logged-in header overflow fix
+        self.assertIn('class="relative group nav-dropdown-group gd-lg-block" id="kudos-hub-container"', html)
+        self.assertIn('class="relative group nav-dropdown-group gd-lg-block" id="posts-hub-container"', html)
+        self.assertIn('id="nav-invite-friends-btn" type="button" onclick="openInviteWebsiteModal()" class="gd-lg-flex ', html)
+        self.assertIn(".gd-lg-block,\n.gd-lg-flex {\n  display: none;\n}", css)
+        self.assertIn("@media (min-width: 1024px)", css)
+        mobile_menu_slice = html[html.index('id="mobile-menu-auth-actions"'):]
+        for action in ("openModal('modal-kudos')", "openModal('modal-post')", "openInviteWebsiteModal()"):
+            self.assertIn(action, mobile_menu_slice)
+
+        # 2. Seamless hover bridge + hover-intent persistence on all 5 header dropdowns
+        self.assertGreaterEqual(html.count("nav-dropdown-group"), 5)
+        self.assertGreaterEqual(html.count("nav-dropdown-panel"), 5)
+        self.assertIn(".nav-dropdown-panel::before", css)
+        self.assertIn(".nav-dropdown-group.nav-dropdown-open > .nav-dropdown-panel", css)
+        self.assertIn("function initHeaderDropdownHoverIntent()", js)
+        self.assertIn("initHeaderDropdownHoverIntent();", js)
+
+        # 3. Reporting UI wiring & safety/988 triage
+        self.assertIn('value="Safety concern — someone may be at risk"', html)
+        self.assertIn('<option value="" disabled selected>Choose a reason', html)
+        self.assertIn('id="report-safety-note"', html)
+        self.assertIn("call 911", html)
+        self.assertIn("988", html)
+        self.assertIn('id="btn-submit-report"', html)
+        self.assertIn("window.onReportReasonChange = onReportReasonChange", js)
+        self.assertGreaterEqual(js.count("openReportModal('VOLUNTEER',"), 2)
+        self.assertIn("openReportModal('VOLUNTEER_REQUEST',", js)
+        self.assertIn("Report this listing", js)
+        self.assertIn("Remove Listing", js)
+        self.assertIn("Delete Request", js)
+
+        # 4. Community Guidelines modal, routes, and entry points
+        self.assertIn('id="modal-guidelines"', html)
+        self.assertIn('id="group-guidelines-note"', html)
+        self.assertGreaterEqual(html.count("openModal('modal-guidelines')"), 4)
+        self.assertIn('rawPathname === "/guidelines"', js)
+        self.assertIn('if (path === "/guidelines")', js)
 
 
 

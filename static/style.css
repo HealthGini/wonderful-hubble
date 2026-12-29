@@ -440,3 +440,32 @@ input[type="search"]::-ms-reveal {
     display: none;
   }
 }
+
+/* Logged-in header: Kudos / Posts / Invite only fit from desktop width (>=1024px) up.
+   Below that, the same actions live in the mobile drawer menu so 390px phones never overflow. */
+.gd-lg-block,
+.gd-lg-flex {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .gd-lg-block {
+    display: block;
+  }
+  .gd-lg-flex {
+    display: flex;
+  }
+}
+
+/* Seamless hover bridge + open-state persistence for header dropdown menus */
+.nav-dropdown-panel::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  top: -14px;
+  height: 16px;
+  background: transparent;
+}
+.nav-dropdown-group.nav-dropdown-open > .nav-dropdown-panel {
+  display: block;
+}

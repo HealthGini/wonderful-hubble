@@ -226,6 +226,123 @@ def sanitize_avatar_or_icon_url(raw_url: str, default_url: str = "/assets/avatar
     return default_url
 
 
+REPORT_TARGET_TYPES = ("POST", "KUDOS", "COMMENT", "CHAT", "VOLUNTEER", "VOLUNTEER_REQUEST")
+REPORT_TARGET_LABELS = {
+    "POST": "post",
+    "KUDOS": "kudos",
+    "COMMENT": "comment",
+    "CHAT": "chat message",
+    "VOLUNTEER": "volunteer listing",
+    "VOLUNTEER_REQUEST": "volunteer request",
+}
+REPORT_RESOLVE_ACTIONS = ("DISMISS", "DELETE_CONTENT", "BAN_AUTHOR")
+SAFETY_REPORT_PREFIX = "safety concern"
+
+
+def _clean_report_text(value, max_len, single_line=False):
+    """Strips control characters and caps length so report text is safe for emails and the admin queue."""
+    txt = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", str(value or ""))
+    if single_line:
+        txt = " ".join(txt.split())
+    return txt.strip()[:max_len]
+
+
+def is_urgent_report_reason(reason):
+    return str(reason or "").strip().lower().startswith(SAFETY_REPORT_PREFIX)
+
+
+def lookup_report_target(cursor, target_type, target_id):
+    """
+    Resolves a reportable item to {exists, snippet, author_id, author_name, recipient_id, is_active}.
+    author_id is the person whose content is reported; recipient_id (volunteer requests only)
+    is the only person allowed to report that request.
+    """
+    info = {
+        "exists": False,
+        "snippet": "",
+        "author_id": None,
+        "author_name": "",
+        "recipient_id": None,
+        "is_active": True,
+    }
+    if target_type in ("POST", "KUDOS"):
+        cursor.execute(
+            "SELECT f.title, f.content, f.author_id, u.username FROM feed_items f "
+            "LEFT JOIN users u ON f.author_id = u.id WHERE f.id = ? AND f.item_type = ?",
+            (target_id, target_type),
+        )
+        row = cursor.fetchone()
+        if row:
+            info.update(
+                exists=True,
+                snippet=f"{row['title'] or ''} - {row['content']}".strip(" -"),
+                author_id=row["author_id"],
+                author_name=row["username"] or "",
+            )
+    elif target_type == "COMMENT":
+        cursor.execute(
+            "SELECT c.content, c.user_id, u.username FROM comments c "
+            "LEFT JOIN users u ON c.user_id = u.id WHERE c.id = ?",
+            (target_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            info.update(
+                exists=True,
+                snippet=row["content"],
+                author_id=row["user_id"],
+                author_name=row["username"] or "",
+            )
+    elif target_type == "CHAT":
+        cursor.execute(
+            "SELECT m.message, m.user_id, u.username FROM group_messages m "
+            "LEFT JOIN users u ON m.user_id = u.id WHERE m.id = ?",
+            (target_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            info.update(
+                exists=True,
+                snippet=row["message"],
+                author_id=row["user_id"],
+                author_name=row["username"] or "",
+            )
+    elif target_type == "VOLUNTEER":
+        cursor.execute(
+            "SELECT vp.user_id, vp.headline, vp.skills_summary, vp.is_active, u.username "
+            "FROM volunteer_profiles vp JOIN users u ON vp.user_id = u.id WHERE vp.user_id = ?",
+            (target_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            snippet = " — ".join(
+                x for x in ((row["headline"] or "").strip(), (row["skills_summary"] or "").strip()) if x
+            )
+            info.update(
+                exists=True,
+                snippet=snippet,
+                author_id=row["user_id"],
+                author_name=row["username"] or "",
+                is_active=bool(row["is_active"]),
+            )
+    elif target_type == "VOLUNTEER_REQUEST":
+        cursor.execute(
+            "SELECT vc.message, vc.requester_user_id, vc.volunteer_user_id, u.username "
+            "FROM volunteer_connections vc LEFT JOIN users u ON vc.requester_user_id = u.id WHERE vc.id = ?",
+            (target_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            info.update(
+                exists=True,
+                snippet=row["message"],
+                author_id=row["requester_user_id"],
+                author_name=row["username"] or "",
+                recipient_id=row["volunteer_user_id"],
+            )
+    return info
+
+
 def get_client_ip(headers):
     """
     Extracts client IP address defensively:
@@ -5820,11 +5937,15 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         conn = get_db()
         cursor = conn.cursor()
-        cursor.execute("SELECT username, email FROM users WHERE id = ?", (target_uid,))
+        cursor.execute("SELECT username, email, is_site_admin FROM users WHERE id = ?", (target_uid,))
         ban_u_row = cursor.fetchone()
+        if is_banned_val == 1 and ban_u_row and ban_u_row["is_site_admin"] == 1:
+            conn.close()
+            return error_response("A Site Admin account cannot be suspended.", 400)
         cursor.execute("UPDATE users SET is_banned = ? WHERE id = ?", (is_banned_val, target_uid))
         if is_banned_val == 1:
             cursor.execute("DELETE FROM sessions WHERE user_id = ?", (target_uid,))
+            cursor.execute("UPDATE volunteer_profiles SET is_active = 0 WHERE user_id = ?", (target_uid,))
             if purge_content:
                 cursor.execute("DELETE FROM feed_items WHERE author_id = ?", (target_uid,))
                 cursor.execute("DELETE FROM comments WHERE user_id = ?", (target_uid,))
@@ -5847,45 +5968,55 @@ def _dispatch_api_request(method, path, headers, body_bytes):
     if path_only == "/api/reports" and method == "POST":
         if not user:
             return error_response("Login required to submit reports", 401)
+        ok_rl, rl_err = check_auth_rate_limit("content_report", str(user["id"]), max_requests=10, window_seconds=600.0)
+        if not ok_rl:
+            return error_response(rl_err, 429)
         target_type = str(body.get("target_type", "")).strip().upper()
+        if target_type not in REPORT_TARGET_TYPES:
+            return error_response("This kind of content can't be reported.", 400)
         try:
             target_id = int(body.get("target_id"))
         except (ValueError, TypeError):
             return error_response("Valid target_type and target_id are required.")
-        reason = str(body.get("reason", "")).strip()
-        notes = str(body.get("notes", "")).strip()
-        if not target_type or not reason:
+        if target_id <= 0:
+            return error_response("Valid target_type and target_id are required.")
+        reason = _clean_report_text(body.get("reason", ""), 120, single_line=True)
+        notes = _clean_report_text(body.get("notes", ""), 1000)
+        if not reason:
             return error_response("Report reason is required.")
 
         conn = get_db()
         cursor = conn.cursor()
+        info = lookup_report_target(cursor, target_type, target_id)
+        if not info["exists"] or (target_type == "VOLUNTEER" and not info.get("is_active")):
+            conn.close()
+            return error_response("That content is no longer available.", 404)
+        if info["author_id"] == user["id"]:
+            conn.close()
+            return error_response("You can't report your own content.", 400)
+        if target_type == "VOLUNTEER_REQUEST" and info["recipient_id"] != user["id"]:
+            conn.close()
+            return error_response("Only the person who received this request can report it.", 403)
+
+        cursor.execute(
+            "SELECT id FROM content_reports WHERE reporter_id = ? AND target_type = ? AND target_id = ? AND status = 'PENDING'",
+            (user["id"], target_type, target_id),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            conn.close()
+            return json_response({
+                "success": True,
+                "already_reported": True,
+                "report_id": existing["id"],
+                "message": "You've already reported this. Our moderation team will review it.",
+            })
+
         cursor.execute("""
             INSERT INTO content_reports (target_type, target_id, reporter_id, reason, notes)
             VALUES (?, ?, ?, ?, ?)
         """, (target_type, target_id, user["id"], reason, notes))
         rid = cursor.lastrowid
-
-        rep_snippet = ""
-        rep_author_name = ""
-        if target_type in ("POST", "KUDOS"):
-            cursor.execute("SELECT f.title, f.content, u.username FROM feed_items f LEFT JOIN users u ON f.author_id = u.id WHERE f.id = ?", (target_id,))
-            r_item = cursor.fetchone()
-            if r_item:
-                rep_snippet = f"{r_item['title'] or ''} - {r_item['content']}".strip(" -")
-                rep_author_name = r_item["username"] or ""
-        elif target_type == "COMMENT":
-            cursor.execute("SELECT c.content, u.username FROM comments c LEFT JOIN users u ON c.user_id = u.id WHERE c.id = ?", (target_id,))
-            r_item = cursor.fetchone()
-            if r_item:
-                rep_snippet = r_item["content"]
-                rep_author_name = r_item["username"] or ""
-        elif target_type == "CHAT":
-            cursor.execute("SELECT m.message, u.username FROM group_messages m LEFT JOIN users u ON m.user_id = u.id WHERE m.id = ?", (target_id,))
-            r_item = cursor.fetchone()
-            if r_item:
-                rep_snippet = r_item["message"]
-                rep_author_name = r_item["username"] or ""
-
         conn.commit()
         conn.close()
 
@@ -5896,10 +6027,10 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                 reporter_username=user["username"],
                 target_type=target_type,
                 target_id=target_id,
-                target_author_name=rep_author_name,
+                target_author_name=info["author_name"],
                 reason=reason,
                 notes=notes,
-                content_snippet=rep_snippet,
+                content_snippet=info["snippet"],
                 report_id=rid,
                 base_url=base_url,
             ),
@@ -5915,40 +6046,18 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             SELECT r.*, u.username as reporter_name
             FROM content_reports r
             LEFT JOIN users u ON r.reporter_id = u.id
-            ORDER BY r.status = 'PENDING' DESC, r.created_at DESC
+            ORDER BY r.status = 'PENDING' DESC,
+                     LOWER(r.reason) LIKE 'safety concern%' DESC,
+                     r.created_at DESC
         """)
         reports = []
         for r in cursor.fetchall():
             rep = dict(r)
-            ttype = rep["target_type"]
-            tid = rep["target_id"]
-            snippet = ""
-            author_id = None
-            author_name = ""
-            if ttype in ("POST", "KUDOS"):
-                cursor.execute("SELECT f.title, f.content, f.author_id, u.username FROM feed_items f LEFT JOIN users u ON f.author_id = u.id WHERE f.id = ?", (tid,))
-                row = cursor.fetchone()
-                if row:
-                    snippet = f"{row['title'] or ''} - {row['content']}".strip(" -")
-                    author_id = row["author_id"]
-                    author_name = row["username"] or ""
-            elif ttype == "COMMENT":
-                cursor.execute("SELECT c.content, c.user_id, u.username FROM comments c LEFT JOIN users u ON c.user_id = u.id WHERE c.id = ?", (tid,))
-                row = cursor.fetchone()
-                if row:
-                    snippet = row["content"]
-                    author_id = row["user_id"]
-                    author_name = row["username"] or ""
-            elif ttype == "CHAT":
-                cursor.execute("SELECT m.message, m.user_id, u.username FROM group_messages m LEFT JOIN users u ON m.user_id = u.id WHERE m.id = ?", (tid,))
-                row = cursor.fetchone()
-                if row:
-                    snippet = row["message"]
-                    author_id = row["user_id"]
-                    author_name = row["username"] or ""
-            rep["content_snippet"] = snippet or "[Deleted or unavailable]"
-            rep["target_author_id"] = author_id
-            rep["target_author_name"] = author_name
+            info = lookup_report_target(cursor, rep["target_type"], rep["target_id"])
+            rep["content_snippet"] = info["snippet"] or "[Deleted or unavailable]"
+            rep["target_author_id"] = info["author_id"]
+            rep["target_author_name"] = info["author_name"]
+            rep["is_urgent"] = is_urgent_report_reason(rep["reason"])
             reports.append(rep)
         conn.close()
         return json_response({"reports": reports})
@@ -5961,7 +6070,9 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             rid = int(parts[4])
         except (ValueError, IndexError):
             return error_response("Invalid report ID")
-        action = str(body.get("action", "DISMISS")).strip().upper() # 'DISMISS', 'DELETE_CONTENT', 'BAN_AUTHOR'
+        action = str(body.get("action", "DISMISS")).strip().upper()
+        if action not in REPORT_RESOLVE_ACTIONS:
+            return error_response("Invalid moderation action.", 400)
 
         conn = get_db()
         cursor = conn.cursor()
@@ -5977,21 +6088,26 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         target_author_info = None
 
         if action in ("DELETE_CONTENT", "BAN_AUTHOR"):
+            info = lookup_report_target(cursor, ttype, tid)
+            target_author_id = info["author_id"]
+
+            if action == "BAN_AUTHOR" and target_author_id:
+                cursor.execute("SELECT is_site_admin FROM users WHERE id = ?", (target_author_id,))
+                tgt = cursor.fetchone()
+                if tgt and tgt["is_site_admin"] == 1:
+                    conn.close()
+                    return error_response("A Site Admin account can't be banned from the moderation queue.", 400)
+
             if ttype in ("POST", "KUDOS"):
-                cursor.execute("SELECT author_id FROM feed_items WHERE id = ?", (tid,))
-                row = cursor.fetchone()
-                if row: target_author_id = row["author_id"]
                 cursor.execute("DELETE FROM feed_items WHERE id = ?", (tid,))
             elif ttype == "COMMENT":
-                cursor.execute("SELECT user_id FROM comments WHERE id = ?", (tid,))
-                row = cursor.fetchone()
-                if row: target_author_id = row["user_id"]
                 cursor.execute("DELETE FROM comments WHERE id = ?", (tid,))
             elif ttype == "CHAT":
-                cursor.execute("SELECT user_id FROM group_messages WHERE id = ?", (tid,))
-                row = cursor.fetchone()
-                if row: target_author_id = row["user_id"]
                 cursor.execute("DELETE FROM group_messages WHERE id = ?", (tid,))
+            elif ttype == "VOLUNTEER":
+                cursor.execute("UPDATE volunteer_profiles SET is_active = 0 WHERE user_id = ?", (tid,))
+            elif ttype == "VOLUNTEER_REQUEST":
+                cursor.execute("DELETE FROM volunteer_connections WHERE id = ?", (tid,))
 
             if target_author_id:
                 cursor.execute("SELECT username, email FROM users WHERE id = ?", (target_author_id,))
@@ -6001,6 +6117,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
             if action == "BAN_AUTHOR" and target_author_id:
                 cursor.execute("UPDATE users SET is_banned = 1 WHERE id = ?", (target_author_id,))
+                cursor.execute("UPDATE volunteer_profiles SET is_active = 0 WHERE user_id = ?", (target_author_id,))
                 cursor.execute("DELETE FROM sessions WHERE user_id = ?", (target_author_id,))
 
         new_status = "DISMISSED" if action == "DISMISS" else "RESOLVED"
@@ -6013,7 +6130,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                 build_moderation_action_email(
                     target_author_info[1],
                     "ACCOUNT_SUSPENDED" if action == "BAN_AUTHOR" else "CONTENT_REMOVED",
-                    ttype,
+                    REPORT_TARGET_LABELS.get(ttype, "content"),
                     reason=rep["reason"] or "",
                     base_url=base_url,
                 ),
