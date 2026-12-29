@@ -343,6 +343,94 @@ def lookup_report_target(cursor, target_type, target_id):
     return info
 
 
+def purge_user_account(cursor, target_uid: int, target_email: str, target_username: str) -> dict:
+    """
+    Permanently deletes a user account and all directly owned rows inside the caller's
+    SQLite transaction while preserving shared community assets (group_resources, site_invitations,
+    analytics_events, service_hours.verified_by) via NULL anonymization.
+    """
+    uid = int(target_uid)
+    email_clean = str(target_email or "").strip()
+    uname_clean = str(target_username or "").strip()
+
+    counts = {
+        "feed_items": cursor.execute(
+            "SELECT COUNT(*) FROM feed_items WHERE author_id = ? OR recipient_id = ?", (uid, uid)
+        ).fetchone()[0],
+        "comments": cursor.execute("SELECT COUNT(*) FROM comments WHERE user_id = ?", (uid,)).fetchone()[0],
+        "chat_messages": cursor.execute(
+            "SELECT COUNT(*) FROM group_messages WHERE user_id = ?", (uid,)
+        ).fetchone()[0],
+        "service_hours": cursor.execute(
+            "SELECT COUNT(*) FROM service_hours WHERE user_id = ?", (uid,)
+        ).fetchone()[0],
+    }
+
+    # Preserve shared community records by nullifying references before deleting the user row
+    cursor.execute("UPDATE group_resources SET added_by = NULL WHERE added_by = ?", (uid,))
+    cursor.execute("UPDATE site_invitations SET sender_id = NULL WHERE sender_id = ?", (uid,))
+    cursor.execute("UPDATE service_hours SET verified_by = NULL WHERE verified_by = ?", (uid,))
+    cursor.execute("UPDATE analytics_events SET user_id = NULL WHERE user_id = ?", (uid,))
+
+    # Clean up reports referencing the user or their content so the admin queue has no dead targets
+    cursor.execute(
+        "DELETE FROM content_reports WHERE reporter_id = ? OR (target_type = 'VOLUNTEER' AND target_id = ?)",
+        (uid, uid),
+    )
+    cursor.execute(
+        "DELETE FROM content_reports WHERE target_type IN ('POST', 'KUDOS') "
+        "AND target_id IN (SELECT id FROM feed_items WHERE author_id = ? OR recipient_id = ?)",
+        (uid, uid),
+    )
+    cursor.execute(
+        "DELETE FROM content_reports WHERE target_type = 'COMMENT' "
+        "AND target_id IN (SELECT id FROM comments WHERE user_id = ?)",
+        (uid,),
+    )
+    cursor.execute(
+        "DELETE FROM content_reports WHERE target_type = 'CHAT' "
+        "AND target_id IN (SELECT id FROM group_messages WHERE user_id = ?)",
+        (uid,),
+    )
+    cursor.execute(
+        "DELETE FROM content_reports WHERE target_type = 'VOLUNTEER_REQUEST' "
+        "AND target_id IN (SELECT id FROM volunteer_connections WHERE volunteer_user_id = ? OR requester_user_id = ?)",
+        (uid, uid),
+    )
+
+    # Clean up string-keyed invite/OTP tables and actor notifications
+    if email_clean:
+        cursor.execute("DELETE FROM signup_email_otps WHERE LOWER(email) = LOWER(?)", (email_clean,))
+        cursor.execute("DELETE FROM site_invitations WHERE LOWER(recipient_email) = LOWER(?)", (email_clean,))
+    if uname_clean:
+        cursor.execute(
+            "DELETE FROM group_invitations WHERE sender_id = ? OR LOWER(recipient_username) = LOWER(?)",
+            (uid, uname_clean),
+        )
+    else:
+        cursor.execute("DELETE FROM group_invitations WHERE sender_id = ?", (uid,))
+    cursor.execute("DELETE FROM notifications WHERE user_id = ? OR actor_id = ?", (uid, uid))
+
+    # Delete user-owned records explicitly (defense-in-depth alongside ON DELETE CASCADE)
+    cursor.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM passkeys WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM webauthn_challenges WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM auth_email_tokens WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM volunteer_connections WHERE volunteer_user_id = ? OR requester_user_id = ?", (uid, uid))
+    cursor.execute("DELETE FROM volunteer_profiles WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM service_hours WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM reactions WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM comments WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM group_messages WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM group_members WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM group_bans WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM customer_service_inquiries WHERE user_id = ?", (uid,))
+    cursor.execute("DELETE FROM feed_items WHERE author_id = ? OR recipient_id = ?", (uid, uid))
+
+    cursor.execute("DELETE FROM users WHERE id = ?", (uid,))
+    return counts
+
+
 def get_client_ip(headers):
     """
     Extracts client IP address defensively:
@@ -3666,6 +3754,77 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             )
         return json_response({"user": updated_user, "success": True})
 
+    if path_only in ("/api/users/me", "/api/users/profile") and method == "DELETE":
+        if not user:
+            return error_response("Login required", 401)
+        ok_rl, rl_err = check_auth_rate_limit("delete_account", str(user["id"]), max_requests=5, window_seconds=300.0)
+        if not ok_rl:
+            return error_response(rl_err, 429)
+
+        confirm_text = str(body.get("confirm_text") or "").strip().upper()
+        if confirm_text != "DELETE":
+            return error_response("Please type DELETE to confirm permanent account deletion.", 400)
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, email, username, password_hash, is_site_admin FROM users WHERE id = ?",
+            (user["id"],),
+        )
+        u_row = cursor.fetchone()
+        if not u_row:
+            conn.close()
+            return error_response("Account not found.", 404)
+
+        if int(u_row["is_site_admin"] or 0) == 1:
+            other_admins = cursor.execute(
+                "SELECT COUNT(*) FROM users WHERE is_site_admin = 1 AND id != ?",
+                (user["id"],),
+            ).fetchone()[0]
+            if other_admins == 0:
+                conn.close()
+                return error_response(
+                    "You are the only Site Admin. Promote another Site Admin before deleting your account.",
+                    400,
+                )
+
+        stored_pw_hash = str(u_row["password_hash"] or "")
+        requires_pw = (
+            bool(stored_pw_hash)
+            and not stored_pw_hash.startswith("OAUTH_")
+            and not stored_pw_hash.startswith("LOCKED_")
+        )
+        if requires_pw:
+            supplied_pw = str(body.get("password") or "")
+            if not supplied_pw or not verify_password(supplied_pw, stored_pw_hash):
+                conn.close()
+                return error_response(
+                    "Incorrect password. Please enter your current password to delete your account.",
+                    403,
+                )
+
+        try:
+            purged = purge_user_account(cursor, u_row["id"], u_row["email"], u_row["username"])
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            print(f"⚠️ Self account deletion failed: {e}", file=sys.stderr)
+            conn.rollback()
+            conn.close()
+            return error_response("Could not delete account right now.", 500)
+
+        return json_response(
+            {
+                "success": True,
+                "deleted": True,
+                "deleted_user_id": u_row["id"],
+                "deleted_username": u_row["username"],
+                "purged": purged,
+                "message": "Your account and associated data have been permanently deleted.",
+            },
+            extra_headers={"Set-Cookie": build_clear_session_cookie_header(headers)},
+        )
+
     if path_only == "/api/users" and method == "GET":
         if not user:
             return error_response("Login required", 401)
@@ -5963,6 +6122,67 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                 ),
             )
         return json_response({"success": True, "user_id": target_uid, "is_banned": is_banned_val, "purged": purge_content})
+
+    if path_only.startswith("/api/admin/users/") and method == "DELETE":
+        if not user or user.get("is_site_admin") != 1:
+            return error_response("Forbidden: Requires Site Admin status.", 403)
+        parts = path_only.split("/")
+        if len(parts) != 5:
+            return error_response("Invalid user delete path.", 400)
+        try:
+            target_uid = int(parts[4])
+        except (ValueError, IndexError):
+            return error_response("Invalid target user ID.", 400)
+        if target_uid <= 0:
+            return error_response("Invalid target user ID.", 400)
+        if target_uid == user["id"]:
+            return error_response(
+                "Use Delete My Account in your profile settings to delete your own account.",
+                400,
+            )
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, email, username, is_site_admin FROM users WHERE id = ?",
+            (target_uid,),
+        )
+        target_row = cursor.fetchone()
+        if not target_row:
+            conn.close()
+            return error_response("User not found.", 404)
+        if int(target_row["is_site_admin"] or 0) == 1:
+            conn.close()
+            return error_response("A Site Admin account cannot be permanently deleted from another profile.", 400)
+
+        confirm_text = str(body.get("confirm_text") or "").strip().upper()
+        confirm_username = str(body.get("confirm_username") or "").strip().lower()
+        target_uname_l = str(target_row["username"] or "").strip().lower()
+        if confirm_text != "DELETE" and (not confirm_username or confirm_username != target_uname_l):
+            conn.close()
+            return error_response(
+                "Please confirm permanent deletion by typing DELETE or the member's username.",
+                400,
+            )
+
+        try:
+            purged = purge_user_account(cursor, target_row["id"], target_row["email"], target_row["username"])
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            print(f"⚠️ Admin user purge failed: {e}", file=sys.stderr)
+            conn.rollback()
+            conn.close()
+            return error_response("Could not permanently delete user.", 500)
+
+        return json_response({
+            "success": True,
+            "deleted": True,
+            "deleted_user_id": target_row["id"],
+            "deleted_username": target_row["username"],
+            "purged": purged,
+            "message": f"Permanently deleted @{target_row['username']} and purged their content.",
+        })
 
     # ================== CONTENT REPORTING & MODERATION QUEUE ==================
     if path_only == "/api/reports" and method == "POST":

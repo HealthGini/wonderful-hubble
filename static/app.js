@@ -6091,12 +6091,14 @@ async function loadUserProfile(targetId) {
         const safeName = (u.username || "").replace(/'/g, "\\'");
         const safeEmail = (u.email || "").replace(/'/g, "\\'");
         let adminBanBtn = "";
-        if (currentUser.is_site_admin === 1) {
+        let adminDeleteBtn = "";
+        if (currentUser.is_site_admin === 1 && Number(u.is_site_admin) !== 1) {
           if (u.is_banned === 1) {
             adminBanBtn = `<button onclick="toggleUserBan(${u.id}, 0)" class="px-5 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm rounded-2xl shadow transition touch-target">✅ Restore Account</button>`;
           } else {
             adminBanBtn = `<button onclick="toggleUserBan(${u.id}, 1)" class="px-5 py-3.5 bg-red-600 hover:bg-red-700 text-white font-black text-sm rounded-2xl shadow transition touch-target">🚫 Suspend User</button>`;
           }
+          adminDeleteBtn = `<button type="button" id="btn-admin-delete-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="openAdminDeleteUserModal(Number(this.dataset.uid), this.dataset.uname)" class="px-5 py-3.5 bg-white hover:bg-red-700 text-red-700 hover:text-white border-2 border-red-300 font-black text-sm rounded-2xl shadow-xs transition touch-target">🗑️ Delete &amp; Purge User</button>`;
         }
         actionsBox.innerHTML = `
           <div class="flex flex-wrap gap-3 items-center">
@@ -6104,6 +6106,7 @@ async function loadUserProfile(targetId) {
               <span id="prof-give-kudos-action-label"></span>
             </button>
             ${adminBanBtn}
+            ${adminDeleteBtn}
           </div>
         `;
         const kudosLabelEl = document.getElementById("prof-give-kudos-action-label");
@@ -6320,6 +6323,110 @@ async function handleProfileUpdate(e) {
     showToast("❌ " + err.message);
   }
 }
+
+function openDeleteAccountModal() {
+  if (!currentUser) return;
+  closeModal("modal-edit-profile");
+  const pwWrap = document.getElementById("del-acct-password-wrap");
+  const pwInput = document.getElementById("del-acct-password");
+  const confirmInput = document.getElementById("del-acct-confirm");
+  const isOauthOnly = Boolean(currentUser.oauth_provider);
+  if (pwWrap) pwWrap.classList.toggle("hidden", isOauthOnly);
+  if (pwInput) {
+    pwInput.value = "";
+    pwInput.required = !isOauthOnly;
+  }
+  if (confirmInput) confirmInput.value = "";
+  openModal("modal-delete-account");
+}
+window.openDeleteAccountModal = openDeleteAccountModal;
+
+async function handleDeleteOwnAccount(e) {
+  e.preventDefault();
+  if (!currentUser) return;
+  const confirmEl = document.getElementById("del-acct-confirm");
+  const pwEl = document.getElementById("del-acct-password");
+  const submitBtn = document.getElementById("btn-confirm-delete-account");
+  const confirm_text = (confirmEl ? confirmEl.value : "").trim();
+  const password = pwEl ? pwEl.value : "";
+
+  if (confirm_text.toUpperCase() !== "DELETE") {
+    showToast("❌ Please type DELETE to confirm permanent account deletion.");
+    if (confirmEl) confirmEl.focus();
+    return;
+  }
+  if (submitBtn) submitBtn.disabled = true;
+  try {
+    const res = await apiFetch("/users/me", {
+      method: "DELETE",
+      body: JSON.stringify({ confirm_text, password })
+    });
+    closeModal("modal-delete-account");
+    try { localStorage.removeItem("gd_token"); } catch (_) {}
+    currentUser = null;
+    updateAuthUI(null);
+    showToast("🗑️ " + (res.message || "Your account has been permanently deleted."), 6500);
+    await loadQuickNavGroups();
+    navigateTo("/");
+  } catch (err) {
+    showToast("❌ " + err.message);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+window.handleDeleteOwnAccount = handleDeleteOwnAccount;
+
+function openAdminDeleteUserModal(userId, username) {
+  if (!currentUser || Number(currentUser.is_site_admin) !== 1) return;
+  const idEl = document.getElementById("admin-del-target-id");
+  const rawNameEl = document.getElementById("admin-del-target-username-raw");
+  const nameDisp = document.getElementById("admin-del-target-name");
+  const expectedEl = document.getElementById("admin-del-expected-label");
+  const confirmEl = document.getElementById("admin-del-confirm");
+  if (idEl) idEl.value = String(userId);
+  if (rawNameEl) rawNameEl.value = String(username || "");
+  if (nameDisp) nameDisp.textContent = `@${username || "user"}`;
+  if (expectedEl) expectedEl.textContent = username || "DELETE";
+  if (confirmEl) confirmEl.value = "";
+  openModal("modal-admin-delete-user");
+}
+window.openAdminDeleteUserModal = openAdminDeleteUserModal;
+
+async function handleAdminDeleteUser(e) {
+  e.preventDefault();
+  if (!currentUser || Number(currentUser.is_site_admin) !== 1) return;
+  const userId = Number((document.getElementById("admin-del-target-id") || {}).value || 0);
+  const expectedName = ((document.getElementById("admin-del-target-username-raw") || {}).value || "").trim();
+  const confirmEl = document.getElementById("admin-del-confirm");
+  const submitBtn = document.getElementById("btn-confirm-admin-delete-user");
+  const typed = (confirmEl ? confirmEl.value : "").trim();
+  if (!userId) return;
+
+  const isMatch = typed.toUpperCase() === "DELETE" || (expectedName && typed.toLowerCase() === expectedName.toLowerCase());
+  if (!isMatch) {
+    showToast(`❌ Please type "${expectedName || "DELETE"}" or DELETE to confirm.`);
+    if (confirmEl) confirmEl.focus();
+    return;
+  }
+  if (submitBtn) submitBtn.disabled = true;
+  try {
+    const res = await apiFetch(`/admin/users/${userId}`, {
+      method: "DELETE",
+      body: JSON.stringify({
+        confirm_text: typed.toUpperCase() === "DELETE" ? "DELETE" : "",
+        confirm_username: typed
+      })
+    });
+    closeModal("modal-admin-delete-user");
+    showToast("🗑️ " + (res.message || `Permanently deleted @${expectedName}.`), 6500);
+    navigateTo("/feed");
+  } catch (err) {
+    showToast("❌ " + err.message);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+window.handleAdminDeleteUser = handleAdminDeleteUser;
 
 /* ================= EMAIL OUTBOX INSPECTOR & TEMPLATE GALLERY ================= */
 

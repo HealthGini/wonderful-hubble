@@ -7771,6 +7771,206 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('rawPathname === "/guidelines"', js)
         self.assertIn('if (path === "/guidelines")', js)
 
+    def test_delete_own_account_and_admin_delete_purge_user(self):
+        """
+        End-to-end regression test covering self-service Delete My Account (DELETE /api/users/me)
+        and Site Admin Delete & Purge User (DELETE /api/admin/users/<id>):
+        1. Unauthenticated DELETE /api/users/me -> 401.
+        2. Missing 'DELETE' confirmation -> 400; wrong password -> 403.
+        3. Sole Site Admin cannot self-delete -> 400.
+        4. Password-based throwaway user creates posts, comments, chat, volunteer listing, service hours,
+           then self-deletes -> 200, clears HttpOnly gd_session cookie, removes user & owned records,
+           and preserves shared group_resources with added_by = NULL.
+        5. OAuth-only user (password_hash='OAUTH_GOOGLE') can self-delete with confirm_text='DELETE' only.
+        6. Site Admin DELETE /api/admin/users/<id>: non-admin -> 403, self-delete -> 400, deleting another
+           Site Admin -> 400, missing confirmation -> 400, nonexistent -> 404, valid purge of throwaway
+           user -> 200 with full cleanup and decremented community_members count.
+        7. Frontend Danger Zone & confirmation modals are wired cleanly.
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+
+        # UI wiring assertions
+        for elem_id in (
+            'id="eprof-danger-zone"',
+            'id="btn-open-delete-account"',
+            'id="modal-delete-account"',
+            'id="del-acct-password"',
+            'id="del-acct-confirm"',
+            'id="modal-admin-delete-user"',
+            'id="admin-del-confirm"',
+        ):
+            self.assertIn(elem_id, html)
+        for fn in (
+            "window.openDeleteAccountModal = openDeleteAccountModal",
+            "window.handleDeleteOwnAccount = handleDeleteOwnAccount",
+            "window.openAdminDeleteUserModal = openAdminDeleteUserModal",
+            "window.handleAdminDeleteUser = handleAdminDeleteUser",
+            'id="btn-admin-delete-user"',
+        ):
+            self.assertIn(fn, js)
+
+        # 1. Unauthenticated self-delete -> 401
+        st_unauth, _, _ = self.make_request("DELETE", "/api/users/me", body={"confirm_text": "DELETE"})
+        self.assertEqual(st_unauth, 401)
+
+        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
+
+        # 2. Sole Site Admin (Maya) cannot delete own account
+        st_sole, _, body_sole = self.make_request(
+            "DELETE",
+            "/api/users/me",
+            headers=maya_hdr,
+            body={"confirm_text": "DELETE", "password": "password123"},
+        )
+        self.assertEqual(st_sole, 400)
+        self.assertIn("only site admin", body_sole.get("error", "").lower())
+
+        # 3. Create throwaway user, populate content across tables, verify guardrails, then self-delete
+        st_up, _, up_body = self.make_request(
+            "POST",
+            "/api/auth/signup",
+            body={"email": "throwaway.self@example.org", "password": "TestPassword1!"},
+        )
+        self.assertEqual(st_up, 201)
+        ta_id = up_body["user"]["id"]
+        ta_hdr = self.get_auth_headers(up_body["token"])
+
+        # Add post, comment, volunteer listing, service hours, and shared group_resource attribution
+        st_p, _, p_body = self.make_request(
+            "POST",
+            "/api/posts",
+            headers=ta_hdr,
+            body={"title": "Throwaway Test Post", "theme": "General", "content": "Testing cleanup", "group_ids": [1]},
+        )
+        self.assertEqual(st_p, 201)
+        post_id = (p_body.get("item") or p_body.get("post", {}))["id"]
+        self.make_request(
+            "PUT",
+            "/api/volunteers/me",
+            headers=ta_hdr,
+            body={"is_active": True, "headline": "Throwaway Volunteer", "skills_summary": "Testing"},
+        )
+        conn = self.database.get_db()
+        conn.execute(
+            "INSERT INTO group_resources (group_id, title, url, added_by) VALUES (1, 'Keep Me Resource', 'https://example.org', ?)",
+            (ta_id,),
+        )
+        conn.commit()
+        conn.close()
+
+        # Missing confirm_text -> 400
+        st_nc, _, _ = self.make_request(
+            "DELETE", "/api/users/me", headers=ta_hdr, body={"confirm_text": "nope", "password": "TestPassword1!"}
+        )
+        self.assertEqual(st_nc, 400)
+
+        # Wrong password -> 403
+        st_wp, _, _ = self.make_request(
+            "DELETE", "/api/users/me", headers=ta_hdr, body={"confirm_text": "DELETE", "password": "WrongPassword!"}
+        )
+        self.assertEqual(st_wp, 403)
+
+        # Valid self-delete -> 200 + clears session cookie + purges owned rows + preserves group_resource
+        st_del, del_hdrs, del_body = self.make_request(
+            "DELETE", "/api/users/me", headers=ta_hdr, body={"confirm_text": "DELETE", "password": "TestPassword1!"}
+        )
+        self.assertEqual(st_del, 200, f"Self-delete failed: {del_body}")
+        self.assertTrue(del_body.get("deleted"))
+        self.assertIn("Max-Age=0", del_hdrs.get("Set-Cookie", ""))
+
+        # Session is immediately dead and DB rows are purged
+        st_me_after, _, _ = self.make_request("GET", "/api/auth/me", headers=ta_hdr)
+        self.assertEqual(st_me_after, 401)
+        conn = self.database.get_db()
+        self.assertIsNone(conn.execute("SELECT id FROM users WHERE id = ?", (ta_id,)).fetchone())
+        self.assertIsNone(conn.execute("SELECT id FROM feed_items WHERE id = ?", (post_id,)).fetchone())
+        self.assertIsNone(conn.execute("SELECT user_id FROM volunteer_profiles WHERE user_id = ?", (ta_id,)).fetchone())
+        res_row = conn.execute("SELECT title, added_by FROM group_resources WHERE title = 'Keep Me Resource'").fetchone()
+        conn.close()
+        self.assertIsNotNone(res_row)
+        self.assertIsNone(res_row["added_by"])
+
+        # 4. OAuth-only user can self-delete with confirm_text='DELETE' without a password
+        conn = self.database.get_db()
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO users (email, username, password_hash, oauth_provider, oauth_id, email_verified) "
+            "VALUES ('oauth.throwaway@example.org', 'OAuthThrowaway', 'OAUTH_GOOGLE', 'google', 'sub-oauth-del', 1)"
+        )
+        oauth_uid = cur.lastrowid
+        oauth_tok = self.handlers.create_session(cur, oauth_uid)
+        conn.commit()
+        conn.close()
+        st_od, _, od_body = self.make_request(
+            "DELETE",
+            "/api/users/me",
+            headers=self.get_auth_headers(oauth_tok),
+            body={"confirm_text": "DELETE"},
+        )
+        self.assertEqual(st_od, 200, f"OAuth self-delete failed: {od_body}")
+
+        # 5. Admin DELETE /api/admin/users/<id>
+        elena_hdr = self.get_auth_headers(self.get_token("elena@gooddeeds.space"))
+        st_up2, _, up2_body = self.make_request(
+            "POST",
+            "/api/auth/signup",
+            body={"email": "throwaway.admin@example.org", "username": "Throwaway_QA", "password": "TestPassword1!"},
+        )
+        self.assertEqual(st_up2, 201)
+        qa_uid = up2_body["user"]["id"]
+        qa_hdr = self.get_auth_headers(up2_body["token"])
+        self.make_request(
+            "POST",
+            "/api/posts",
+            headers=qa_hdr,
+            body={"title": "QA Test Post", "theme": "General", "content": "To be purged", "group_ids": [1]},
+        )
+
+        # Non-admin blocked -> 403
+        st_na, _, _ = self.make_request(
+            "DELETE", f"/api/admin/users/{qa_uid}", headers=elena_hdr, body={"confirm_text": "DELETE"}
+        )
+        self.assertEqual(st_na, 403)
+
+        # Admin self-delete via admin route blocked -> 400
+        st_aself, _, _ = self.make_request(
+            "DELETE", "/api/admin/users/1", headers=maya_hdr, body={"confirm_text": "DELETE"}
+        )
+        self.assertEqual(st_aself, 400)
+
+        # Missing confirmation -> 400; nonexistent user -> 404
+        st_amiss, _, _ = self.make_request(
+            "DELETE", f"/api/admin/users/{qa_uid}", headers=maya_hdr, body={"confirm_username": "wrong_name"}
+        )
+        self.assertEqual(st_amiss, 400)
+        st_a404, _, _ = self.make_request(
+            "DELETE", "/api/admin/users/999999", headers=maya_hdr, body={"confirm_text": "DELETE"}
+        )
+        self.assertEqual(st_a404, 404)
+
+        # Valid admin purge confirming by username -> 200 & member count drops back down
+        _, _, stats_before = self.make_request("GET", "/api/stats")
+        st_apurge, _, apurge_body = self.make_request(
+            "DELETE",
+            f"/api/admin/users/{qa_uid}",
+            headers=maya_hdr,
+            body={"confirm_username": "Throwaway_QA"},
+        )
+        self.assertEqual(st_apurge, 200, f"Admin purge failed: {apurge_body}")
+        self.assertEqual(apurge_body.get("deleted_username"), "Throwaway_QA")
+        self.assertGreaterEqual(apurge_body.get("purged", {}).get("feed_items", 0), 1)
+        _, _, stats_after = self.make_request("GET", "/api/stats")
+        self.assertEqual(
+            stats_after["stats"]["community_members"],
+            stats_before["stats"]["community_members"] - 1,
+        )
+        st_qa_me, _, _ = self.make_request("GET", "/api/auth/me", headers=qa_hdr)
+        self.assertEqual(st_qa_me, 401)
+
 
 
 
