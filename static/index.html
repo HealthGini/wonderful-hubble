@@ -166,18 +166,9 @@
                   <a href="/#/profile" onclick="closeProfileDropdown()" class="block px-4 py-2.5 text-sm font-bold text-stone-700 hover:bg-stone-50 transition flex items-center space-x-2">
                     <span>👤</span><span>View My Profile →</span>
                   </a>
-                  <a id="nav-profile-messages-link" href="/#/messages" onclick="closeProfileDropdown()" class="block px-4 py-2.5 text-sm font-bold text-teal-800 hover:bg-teal-50 transition flex items-center space-x-2">
-                    <span>💬</span><span>Direct Messages →</span>
+                  <a id="nav-service-hours-link" href="/#/volunteer-details" onclick="closeProfileDropdown()" class="block px-4 py-2.5 text-sm font-bold text-teal-800 hover:bg-teal-50 transition flex items-center space-x-2">
+                    <span>🤝</span><span>My Volunteer Details →</span>
                   </a>
-                  <button type="button" onclick="closeProfileDropdown(); openVolunteerProfileModal();" class="w-full text-left px-4 py-2.5 text-sm font-bold text-teal-700 hover:bg-teal-50 transition flex items-center space-x-2">
-                    <span>🤝</span><span>My Volunteer Listing →</span>
-                  </button>
-                  <a id="nav-service-hours-link" href="/#/service-hours" onclick="closeProfileDropdown()" class="block px-4 py-2.5 text-sm font-bold text-indigo-700 hover:bg-indigo-50 transition flex items-center space-x-2">
-                    <span>⏱️</span><span>My Service Hours →</span>
-                  </a>
-                  <button type="button" onclick="closeProfileDropdown(); openInviteWebsiteModal();" class="w-full text-left px-4 py-2.5 text-sm font-bold text-emerald-700 hover:bg-emerald-50 transition flex items-center space-x-2">
-                    <span>💌</span><span>Invite Friends →</span>
-                  </button>
                   <a id="nav-moderation-link" href="/#/moderation" onclick="closeProfileDropdown()" class="hidden px-4 py-2.5 text-sm font-bold text-amber-800 bg-amber-50/80 hover:bg-amber-100 transition flex items-center space-x-2">
                     <span>🛡️</span><span>Moderation Queue →</span>
                   </a>
@@ -223,7 +214,7 @@
       <div class="space-y-1">
         <a id="mobile-nav-messages-link" href="/#/messages" onclick="closeMobileMenu()" class="hidden block px-3 py-2 rounded-xl text-base font-bold text-teal-800 hover:bg-teal-50">💬 Direct Messages</a>
         <a href="/#/volunteers" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-teal-800 hover:bg-teal-50">🤝 Community Volunteers</a>
-        <a id="mobile-nav-service-hours-link" href="/#/service-hours" onclick="closeMobileMenu()" class="hidden block px-3 py-2 rounded-xl text-base font-bold text-indigo-800 hover:bg-indigo-50">⏱️ My Service Hours</a>
+        <a id="mobile-nav-service-hours-link" href="/#/volunteer-details" onclick="closeMobileMenu()" class="hidden block px-3 py-2 rounded-xl text-base font-bold text-indigo-800 hover:bg-indigo-50">🤝 My Volunteer Details</a>
         <a href="/#/groups" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-stone-700 hover:bg-stone-100">👥 Browse Spaces</a>
         <a href="/#/feed" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-indigo-700 hover:bg-indigo-50">🌐 Community Feed</a>
         <a id="mobile-nav-analytics-link" href="/#/analytics" onclick="closeMobileMenu()" class="hidden block px-3 py-2 rounded-xl text-base font-bold text-teal-800 bg-teal-50/70 hover:bg-teal-100">📊 Site Analytics (Admin)</a>
@@ -1887,14 +1878,17 @@
       <!-- Screen Hero & Action Controls -->
       <div class="volunteer-hero-surface rounded-3xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div class="space-y-2 max-w-2xl">
-          <p class="text-xs font-extrabold uppercase tracking-widest text-indigo-700">Verified Impact · Student &amp; Volunteer Log</p>
-          <h1 class="text-3xl sm:text-4xl font-black text-stone-900 tracking-tight leading-tight">Community Service Hours</h1>
+          <p class="text-xs font-extrabold uppercase tracking-widest text-teal-700">Volunteer Listing · Service Hours &amp; Transcript</p>
+          <h1 class="text-3xl sm:text-4xl font-black text-stone-900 tracking-tight leading-tight">My Volunteer Details</h1>
           <p class="text-stone-600 text-sm sm:text-base font-medium leading-relaxed">
-            Log volunteer shifts linked to a Community Space for official Space Admin verification, or track independent service hours on your own. Print a clean transcript, export CSV, or share a read-only counselor verification link.
+            Manage your community volunteer listing, track volunteer connections, and log or verify your community service hours in one place.
           </p>
         </div>
         <div class="no-print flex flex-wrap items-center gap-2.5 shrink-0">
-          <button id="btn-open-log-service-hours" type="button" onclick="openLogServiceHoursModal()" class="px-5 py-3 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-md shadow-teal-700/20 transition touch-target inline-flex items-center gap-1.5">
+          <button id="btn-vd-edit-volunteer-listing" type="button" onclick="openVolunteerProfileModal()" class="px-5 py-3 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-md shadow-teal-700/20 transition touch-target inline-flex items-center gap-1.5">
+            <span>🤝</span><span id="btn-vd-edit-volunteer-listing-label">Edit Volunteer Listing</span>
+          </button>
+          <button id="btn-open-log-service-hours" type="button" onclick="openLogServiceHoursModal()" class="px-5 py-3 rounded-full bg-indigo-700 hover:bg-indigo-800 text-white font-black text-sm shadow-md shadow-indigo-700/20 transition touch-target inline-flex items-center gap-1.5">
             <span>+</span><span>Log Service Hours</span>
           </button>
           <button id="btn-print-service-hours" type="button" onclick="printServiceHoursTranscript()" class="sh-action-btn px-4 py-2.5 rounded-full bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 font-extrabold text-xs sm:text-sm transition inline-flex items-center gap-1.5">
@@ -1904,6 +1898,17 @@
             <span>📥</span><span>Export CSV</span>
           </button>
         </div>
+      </div>
+
+      <!-- Unified Section 1: My Volunteer Listing & Connections (Screen Only) -->
+      <div id="my-volunteer-listing-card" class="no-print gd-surface-card p-5 sm:p-6 space-y-4">
+        <div class="text-sm font-semibold text-stone-500">Loading your volunteer listing...</div>
+      </div>
+
+      <!-- Unified Section 2 Heading: Community Service Hours -->
+      <div class="no-print flex flex-wrap items-baseline justify-between gap-2 pt-2 border-b border-stone-200 pb-2">
+        <h2 class="text-xl sm:text-2xl font-black text-stone-900">⏱️ Community Service Hours &amp; Transcript</h2>
+        <span class="text-xs font-semibold text-stone-500">Space-verified entries lock for official counselor verification</span>
       </div>
 
       <!-- 4 Summary KPI Cards -->

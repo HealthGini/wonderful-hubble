@@ -8461,8 +8461,25 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             "window.respondDmRequest = respondDmRequest",
             "window.toggleBlockActiveDmPartner = toggleBlockActiveDmPartner",
             "window.startOrOpenDmWithUser = startOrOpenDmWithUser",
+            "window.loadMyVolunteerListingCard = loadMyVolunteerListingCard",
         ):
             self.assertIn(js_fn, js)
+
+        # Streamlined profile dropdown & unified "My Volunteer Details" page assertions
+        prof_menu_start = html.index('id="profile-dropdown-menu"')
+        prof_menu_end = html.index('id="mobile-menu"', prof_menu_start)
+        prof_menu_html = html[prof_menu_start:prof_menu_end]
+        self.assertIn("My Volunteer Details", prof_menu_html)
+        self.assertIn('href="/#/volunteer-details"', prof_menu_html)
+        self.assertNotIn("Direct Messages", prof_menu_html)
+        self.assertNotIn("Invite Friends", prof_menu_html)
+        self.assertNotIn("My Volunteer Listing", prof_menu_html)
+        self.assertNotIn("My Service Hours", prof_menu_html)
+
+        self.assertIn('id="my-volunteer-listing-card"', html)
+        self.assertIn('id="btn-vd-edit-volunteer-listing"', html)
+        self.assertIn("My Volunteer Details</h1>", html)
+        self.assertIn('path === "/service-hours" || path === "/volunteer-details"', js)
 
 
 

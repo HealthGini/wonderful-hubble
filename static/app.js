@@ -805,7 +805,7 @@ async function handleRoute() {
       (rawPathname === "/signup" || rawPathname === "/join" || rawPathname === "/register" || rawPathname === "/guidelines" ||
        rawPathname === "/give-kudos" || rawPathname === "/send-kudos" || rawPathname === "/volunteers" ||
        rawPathname === "/messages" || rawPathname.startsWith("/messages/") ||
-       rawPathname === "/analytics" || rawPathname === "/service-hours" || rawPathname.startsWith("/verify-hours/"))) {
+       rawPathname === "/analytics" || rawPathname === "/service-hours" || rawPathname === "/volunteer-details" || rawPathname.startsWith("/verify-hours/"))) {
     const routeBase = rawPathname === "/guidelines"
       ? "/guidelines"
       : rawPathname === "/volunteers"
@@ -814,8 +814,8 @@ async function handleRoute() {
           ? rawPathname
           : (rawPathname === "/analytics"
               ? "/analytics"
-              : (rawPathname === "/service-hours"
-                  ? "/service-hours"
+              : ((rawPathname === "/service-hours" || rawPathname === "/volunteer-details")
+                  ? rawPathname
                   : (rawPathname.startsWith("/verify-hours/")
                       ? rawPathname
                       : ((rawPathname === "/give-kudos" || rawPathname === "/send-kudos") ? "/give-kudos" : "/signup")))));
@@ -900,10 +900,10 @@ async function handleRoute() {
       const targetTid = (seg && /^\d+$/.test(seg)) ? Number(seg) : null;
       const toUid = hashParams.get("to");
       loadDmInbox(targetTid, toUid && /^\d+$/.test(toUid) ? Number(toUid) : null);
-    } else if (path === "/service-hours") {
+    } else if (path === "/service-hours" || path === "/volunteer-details") {
       if (!currentUser) {
-        pendingAfterAuthRoute = "/service-hours";
-        showToast("Please log in to view and log your service hours.");
+        pendingAfterAuthRoute = path;
+        showToast("Please log in to view your volunteer details and service hours.");
         showView("view-landing");
         loadLandingPreview();
         populateGroupFilterDropdown();
@@ -911,8 +911,9 @@ async function handleRoute() {
         openModal("modal-login");
         return;
       }
-      setPageTitle("Community Service Hours");
+      setPageTitle("My Volunteer Details");
       showView("view-service-hours");
+      loadMyVolunteerListingCard();
       loadMyServiceHours();
     } else if (path.startsWith("/verify-hours/")) {
       const verifyTok = path.slice("/verify-hours/".length).trim();
@@ -10182,6 +10183,9 @@ async function respondVolunteerConnection(connId, action) {
     });
     showToast("✅ Volunteer connection updated!");
     loadMyVolunteerConnections();
+    if (window.location.hash.startsWith("#/volunteer-details") || window.location.hash.startsWith("#/service-hours")) {
+      loadMyVolunteerListingCard();
+    }
   } catch (err) {
     showToast("❌ " + (err.message || "Could not update request."));
   }
@@ -10302,10 +10306,12 @@ async function handleVolunteerProfileSubmit(event) {
     showToast(is_active ? "🤝 Your volunteer listing is live!" : "⏸️ Your volunteer listing has been paused.");
     if (window.location.hash.startsWith("#/volunteers")) {
       loadVolunteersDirectory();
+    } else if (window.location.hash.startsWith("#/volunteer-details") || window.location.hash.startsWith("#/service-hours")) {
+      loadMyVolunteerListingCard();
     } else if (window.location.hash.startsWith("#/profile") || window.location.hash.startsWith("#/user/")) {
       loadUserProfile(currentUser.id);
     } else {
-      navigateTo("/volunteers");
+      navigateTo("/volunteer-details");
     }
   } catch (err) {
     showToast("❌ " + (err.message || "Could not save volunteer listing."));
@@ -10779,6 +10785,140 @@ function getServiceHourStatusBadgeHtml(status) {
   }
   return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-indigo-50 text-indigo-900 border border-indigo-200">📝 Self-Logged</span>`;
 }
+
+async function loadMyVolunteerListingCard() {
+  const card = document.getElementById("my-volunteer-listing-card");
+  const heroBtnLabel = document.getElementById("btn-vd-edit-volunteer-listing-label");
+  if (!card || !currentUser) return;
+  try {
+    const res = await apiFetch("/volunteers/me");
+    const p = res ? (res.profile || null) : null;
+    myVolunteerProfileCache = p;
+    const incoming = (res && Array.isArray(res.incoming_requests)) ? res.incoming_requests : [];
+    const outgoing = (res && Array.isArray(res.outgoing_requests)) ? res.outgoing_requests : [];
+
+    if (heroBtnLabel) {
+      heroBtnLabel.textContent = p ? "Edit Volunteer Listing" : "List Yourself as a Volunteer";
+    }
+
+    let listingHtml = "";
+    if (p) {
+      const isActive = Number(p.is_active) === 1;
+      const statusBadge = isActive
+        ? `<span class="px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-100 text-emerald-900 border border-emerald-200">✅ Live in Directory</span>`
+        : `<span class="px-2.5 py-0.5 rounded-full text-xs font-black bg-stone-200 text-stone-700 border border-stone-300">⏸️ Paused</span>`;
+      const catsHtml = (p.help_categories || [])
+        .map(c => `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">${escapeHtml(c)}</span>`)
+        .join("");
+      const spacesHtml = (p.spaces || [])
+        .map(sp => `<a href="/#/group/${Number(sp.id)}" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100 transition">${escapeHtml(sp.name)}</a>`)
+        .join("");
+      const modeBadges = [
+        Number(p.remote_ok) === 1 ? `<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-stone-100 text-stone-700">💻 Remote / Virtual</span>` : "",
+        Number(p.in_person_ok) === 1 ? `<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-stone-100 text-stone-700">📍 In-Person</span>` : ""
+      ].filter(Boolean).join("");
+
+      listingHtml = `
+        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-stone-100 pb-4">
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-lg sm:text-xl font-black text-stone-900">🤝 My Volunteer Listing</h2>
+              ${statusBadge}
+            </div>
+            <p class="text-base sm:text-lg font-extrabold text-teal-950">${escapeHtml(p.headline || "Community Volunteer")}</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" onclick="openVolunteerProfileModal()" class="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs sm:text-sm transition touch-target">✏️ Edit Listing</button>
+            <a href="/#/volunteers" class="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs sm:text-sm transition">Browse Directory ↗</a>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-2">${catsHtml}</div>
+        <p class="text-sm text-stone-700 leading-relaxed">${escapeHtml(p.skills_summary || "")}</p>
+        <div class="flex flex-wrap items-center gap-3 text-xs font-bold text-stone-600">
+          ${p.availability ? `<span>🕒 ${escapeHtml(p.availability)}</span>` : ""}
+          ${p.location_area ? `<span>📌 ${escapeHtml(p.location_area)}</span>` : ""}
+          ${modeBadges}
+        </div>
+        ${p.preferred_contact_note ? `<p class="text-xs italic text-stone-500">“${escapeHtml(p.preferred_contact_note)}”</p>` : ""}
+        ${spacesHtml ? `<div class="flex flex-wrap items-center gap-1.5 pt-1"><span class="text-xs font-extrabold text-stone-500 mr-1">Listed Spaces:</span>${spacesHtml}</div>` : ""}
+      `;
+    } else {
+      listingHtml = `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="space-y-1">
+            <h2 class="text-lg sm:text-xl font-black text-stone-900">🤝 My Volunteer Listing</h2>
+            <p class="text-sm text-stone-600 font-medium">You haven't created a volunteer listing yet. Share how you'd like to help neighbors (tutoring, tech help, errands, peer listening, and more) — you can pause or edit anytime.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" onclick="openVolunteerProfileModal()" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-xs transition touch-target">🤝 List Yourself as a Volunteer</button>
+            <a href="/#/volunteers" class="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-sm transition">Browse Directory ↗</a>
+          </div>
+        </div>
+      `;
+    }
+
+    let connHtml = "";
+    if (incoming.length > 0 || outgoing.length > 0) {
+      const pendingIn = incoming.filter(c => c.status === "PENDING").length;
+      const statusBadge = (st) => {
+        const s = String(st || "PENDING").toUpperCase();
+        if (s === "ACCEPTED") return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800">Accepted</span>`;
+        if (s === "COMPLETED") return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-teal-100 text-teal-900">Completed</span>`;
+        if (s === "DECLINED") return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-stone-200 text-stone-700">Declined</span>`;
+        return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-900">Pending</span>`;
+      };
+      const allCards = [
+        ...incoming.slice(0, 6).map(c => `
+          <div class="p-3.5 rounded-2xl border border-teal-200/80 bg-teal-50/30 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs font-extrabold text-teal-900">📥 Request from <a href="/#/user/${Number(c.requester_user_id)}" class="underline">${escapeHtml(c.requester_name)}</a></div>
+              ${statusBadge(c.status)}
+            </div>
+            <div class="text-xs font-bold text-stone-700">${escapeHtml(c.help_category || "Community Support")}</div>
+            <p class="text-xs text-stone-600 line-clamp-2">${escapeHtml(c.message)}</p>
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              ${c.status === "PENDING" ? `
+                <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'accept')" class="chat-chip-btn px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs transition">✓ Accept</button>
+                <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'decline')" class="chat-chip-btn px-2.5 py-1 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-700 font-bold text-xs transition">Decline</button>
+              ` : ""}
+              ${c.status === "ACCEPTED" ? `<button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'complete')" class="chat-chip-btn px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs transition">✅ Complete</button>` : ""}
+              ${c.dm_thread_id ? `<a href="/#/messages/${Number(c.dm_thread_id)}" class="chat-chip-btn px-2.5 py-1 rounded-lg bg-white hover:bg-teal-100 text-teal-800 border border-teal-300 font-extrabold text-xs transition">💬 Open Chat</a>` : ""}
+            </div>
+          </div>
+        `),
+        ...outgoing.slice(0, 6).map(c => `
+          <div class="p-3.5 rounded-2xl border border-stone-200 bg-stone-50/70 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs font-extrabold text-stone-800">📤 Sent to <a href="/#/user/${Number(c.volunteer_user_id)}" class="underline">${escapeHtml(c.volunteer_name)}</a></div>
+              ${statusBadge(c.status)}
+            </div>
+            <div class="text-xs font-bold text-stone-700">${escapeHtml(c.help_category || "Community Support")}</div>
+            <p class="text-xs text-stone-600 line-clamp-2">${escapeHtml(c.message)}</p>
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              ${c.dm_thread_id ? `<a href="/#/messages/${Number(c.dm_thread_id)}" class="chat-chip-btn px-2.5 py-1 rounded-lg bg-white hover:bg-teal-50 text-teal-800 border border-teal-300 font-extrabold text-xs transition">💬 Open Chat</a>` : ""}
+              ${c.status === "ACCEPTED" ? `<button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'complete')" class="chat-chip-btn px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs transition">🌟 Mark Completed</button>` : ""}
+              ${c.status === "COMPLETED" ? `<a href="/#/give-kudos?recipient_id=${Number(c.volunteer_user_id)}" class="chat-chip-btn px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-xs transition">✨ Send Kudos</a>` : ""}
+            </div>
+          </div>
+        `)
+      ].join("");
+      connHtml = `
+        <div class="pt-4 border-t border-stone-200/80 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-black text-stone-900">📬 Volunteer Connections ${pendingIn > 0 ? `<span class="ml-1 px-2 py-0.5 rounded-full text-[11px] bg-amber-100 text-amber-900">${pendingIn} pending</span>` : ""}</h3>
+            <a href="/#/messages" class="text-xs font-bold text-teal-800 hover:underline">Open All Messages →</a>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${allCards}</div>
+        </div>
+      `;
+    }
+
+    card.innerHTML = listingHtml + connHtml;
+  } catch (err) {
+    card.innerHTML = `<div class="text-xs font-bold text-red-700">❌ Could not load volunteer listing details.</div>`;
+  }
+}
+window.loadMyVolunteerListingCard = loadMyVolunteerListingCard;
 
 async function loadMyServiceHours() {
   const listEl = document.getElementById("service-hours-list");
