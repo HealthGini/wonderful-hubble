@@ -1796,7 +1796,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         prof_html = html[prof_start:prof_end]
 
         # Verify prof-edit-btn-box is inside a closed header card
-        header_end_idx = prof_html.find('id="prof-stats-section"')
+        header_end_idx = prof_html.find('<div id="prof-stats-section"')
         self.assertNotEqual(header_end_idx, -1)
         header_snippet = prof_html[:header_end_idx]
 
@@ -6198,11 +6198,15 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             'id="volunteers-grid"',
             'id="volunteer-search-input"',
             'id="volunteer-category-pills"',
-            'id="modal-volunteer-profile"',
+            'id="view-volunteer-profile"',
             'id="modal-volunteer-connect"',
             'id="prof-volunteer-section"',
         ):
             self.assertIn(elem_id, html)
+        self.assertNotIn('<dialog id="modal-volunteer-profile"', html)
+        self.assertIn("window.populateVolunteerProfilePage = populateVolunteerProfilePage", js)
+        self.assertIn("window.cancelVolunteerProfileEdit = cancelVolunteerProfileEdit", js)
+        self.assertIn('path === "/volunteer-listing"', js)
         self.assertIn("function loadVolunteersDirectory()", js)
         self.assertIn("window.openVolunteerProfileModal = openVolunteerProfileModal", js)
         self.assertIn("window.openVolunteerConnectModal = openVolunteerConnectModal", js)
@@ -8836,6 +8840,47 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             self.assertEqual(cli_res["integrity"], "ok")
             self.assertGreater(cli_res["size_bytes"], 0)
             self.assertGreater(cli_res["user_count"], 0)
+
+    def test_profile_and_hero_cards_prevent_action_button_overflow(self):
+        """
+        Regression test preventing multi-button action bars from crushing text columns
+        or overflowing card boundaries across Profile, Volunteer Details, Analytics,
+        Volunteers, Outbox, Messages, and Moderation views.
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        html = open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8").read()
+        js = open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8").read()
+        css = open(os.path.join(base_dir, "static", "style.css"), "r", encoding="utf-8").read()
+
+        # 1. Profile header stacks identity + bio above a full-width wrapping #prof-actions-bar (no shrink-0 squeeze)
+        prof_start = html.index('id="view-profile"')
+        prof_end = html.index('<div id="prof-stats-section"', prof_start)
+        prof_header = html[prof_start:prof_end]
+        self.assertIn('id="profile-header-card"', prof_header)
+        self.assertIn('id="prof-actions-bar"', prof_header)
+        self.assertIn("flex flex-col gap-6 overflow-hidden", prof_header)
+        self.assertNotIn("md:flex-row", prof_header)
+        self.assertNotIn('id="prof-actions" class="hidden shrink-0"', prof_header)
+        # Verify balanced <div> tags inside profile header section (no stray </div>)
+        self.assertEqual(prof_header.count("<div"), prof_header.count("</div"))
+
+        # 2. Multi-button hero headers stack cleanly without shrink-0 button bars beside text
+        for view_id, next_marker in (
+            ('id="view-volunteers"', 'id="volunteer-connections-panel"'),
+            ('id="view-analytics"', 'id="analytics-kpi-grid"'),
+            ('id="view-service-hours"', 'id="my-volunteer-listing-card"'),
+            ('id="view-outbox"', 'id="outbox-transport-status-bar"'),
+        ):
+            s = html.index(view_id)
+            e = html.index(next_marker, s)
+            hero_seg = html[s:e]
+            self.assertNotIn("flex-wrap items-center gap-3 shrink-0", hero_seg)
+            self.assertNotIn("flex-wrap items-center gap-2.5 shrink-0", hero_seg)
+            self.assertNotIn("flex-wrap items-center gap-2 shrink-0", hero_seg)
+
+        # 3. Moderation queue cards & main container guard against long unbroken text overflow
+        self.assertIn("overflow-x: clip;", css)
+        self.assertIn('<div class="space-y-2 flex-1 min-w-0">', js)
 
 
 

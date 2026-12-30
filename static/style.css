@@ -502,3 +502,8 @@ input[type="search"]::-ms-reveal {
   #site-brand-logo span:last-child { font-size: 0.8rem; }
   #mobile-menu-btn { padding: 0.35rem; }
 }
+
+/* Global horizontal overflow guard for cards & main container */
+main#main-content {
+  overflow-x: clip;
+}

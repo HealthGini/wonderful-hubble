@@ -305,7 +305,7 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
             norm_path = path.rstrip("/") or "/"
             known_spa_exact = {
                 "/", "/index.html", "/feed", "/groups", "/volunteers",
-                "/volunteer-details", "/service-hours", "/messages", "/profile",
+                "/volunteer-details", "/volunteer-listing", "/volunteer-profile", "/service-hours", "/messages", "/profile",
                 "/signup", "/join", "/register", "/guidelines", "/give-kudos",
                 "/send-kudos", "/analytics", "/moderation", "/outbox",
                 "/reset-password", "/verify-email", "/unsubscribe", "/create-post",

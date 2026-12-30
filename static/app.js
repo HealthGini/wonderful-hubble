@@ -246,6 +246,7 @@ let activeDmThreadMeta = null;
 let activeDmLastMsgId = 0;
 let dmPollTimer = null;
 let dmMemberDirectoryCache = [];
+let volunteerProfileReturnRoute = "/volunteer-details";
 
 // Discussion thread & long post expansion state persistence
 const expandedThreads = new Set();
@@ -805,7 +806,8 @@ async function handleRoute() {
       (rawPathname === "/signup" || rawPathname === "/join" || rawPathname === "/register" || rawPathname === "/guidelines" ||
        rawPathname === "/give-kudos" || rawPathname === "/send-kudos" || rawPathname === "/volunteers" ||
        rawPathname === "/messages" || rawPathname.startsWith("/messages/") ||
-       rawPathname === "/analytics" || rawPathname === "/service-hours" || rawPathname === "/volunteer-details" || rawPathname.startsWith("/verify-hours/"))) {
+       rawPathname === "/analytics" || rawPathname === "/service-hours" || rawPathname === "/volunteer-details" ||
+       rawPathname === "/volunteer-listing" || rawPathname === "/volunteer-profile" || rawPathname.startsWith("/verify-hours/"))) {
     const routeBase = rawPathname === "/guidelines"
       ? "/guidelines"
       : rawPathname === "/volunteers"
@@ -814,7 +816,7 @@ async function handleRoute() {
           ? rawPathname
           : (rawPathname === "/analytics"
               ? "/analytics"
-              : ((rawPathname === "/service-hours" || rawPathname === "/volunteer-details")
+              : ((rawPathname === "/service-hours" || rawPathname === "/volunteer-details" || rawPathname === "/volunteer-listing" || rawPathname === "/volunteer-profile")
                   ? rawPathname
                   : (rawPathname.startsWith("/verify-hours/")
                       ? rawPathname
@@ -922,6 +924,20 @@ async function handleRoute() {
       showView("view-service-hours");
       loadMyVolunteerListingCard();
       loadMyServiceHours();
+    } else if (path === "/volunteer-listing" || path === "/volunteer-profile") {
+      if (!currentUser) {
+        pendingAfterAuthRoute = "/volunteer-listing";
+        showToast("Please log in or sign up to list yourself as a volunteer.");
+        showView("view-landing");
+        loadLandingPreview();
+        populateGroupFilterDropdown();
+        loadPlatformStats();
+        openModal("modal-login");
+        return;
+      }
+      setPageTitle("My Volunteer Listing");
+      showView("view-volunteer-profile");
+      populateVolunteerProfilePage();
     } else if (path.startsWith("/verify-hours/")) {
       const verifyTok = path.slice("/verify-hours/".length).trim();
       setPageTitle("Verified Service Hours Transcript");
@@ -1069,7 +1085,7 @@ function navigateTo(route) {
 
 function hideAllViews() {
   stopDmPolling();
-  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-messages", "view-service-hours", "view-verify-hours", "view-outbox", "view-moderation", "view-analytics", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos", "view-not-found"];
+  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-messages", "view-service-hours", "view-volunteer-profile", "view-verify-hours", "view-outbox", "view-moderation", "view-analytics", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos", "view-not-found"];
   views.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add("hidden");
@@ -6250,46 +6266,47 @@ async function loadUserProfile(targetId) {
 
     const editBox = document.getElementById("prof-edit-btn-box");
     const actionsBox = document.getElementById("prof-actions");
+    const actionsBar = document.getElementById("prof-actions-bar");
+    const isSelfUser = Boolean(currentUser && currentUser.id === u.id);
+    const isOtherUser = Boolean(currentUser && currentUser.id !== u.id);
+    if (actionsBar) {
+      actionsBar.classList.toggle("hidden", !(isSelfUser || isOtherUser));
+    }
     if (editBox) {
-      if (currentUser && currentUser.id === u.id) {
-        editBox.classList.remove("hidden");
-      } else {
-        editBox.classList.add("hidden");
-      }
+      editBox.classList.toggle("hidden", !isSelfUser);
     }
     if (actionsBox) {
-      if (currentUser && currentUser.id !== u.id) {
+      if (isOtherUser) {
         actionsBox.classList.remove("hidden");
-        const safeName = (u.username || "").replace(/'/g, "\\'");
-        const safeEmail = (u.email || "").replace(/'/g, "\\'");
         let adminBanBtn = "";
         let adminDeleteBtn = "";
         if (currentUser.is_site_admin === 1 && Number(u.is_site_admin) !== 1) {
           if (u.is_banned === 1) {
-            adminBanBtn = `<button onclick="toggleUserBan(${u.id}, 0)" class="px-5 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm rounded-2xl shadow transition touch-target">✅ Restore Account</button>`;
+            adminBanBtn = `<button onclick="toggleUserBan(${u.id}, 0)" class="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm rounded-2xl shadow-xs transition touch-target">✅ Restore Account</button>`;
           } else {
-            adminBanBtn = `<button onclick="toggleUserBan(${u.id}, 1)" class="px-5 py-3.5 bg-red-600 hover:bg-red-700 text-white font-black text-sm rounded-2xl shadow transition touch-target">🚫 Suspend User</button>`;
+            adminBanBtn = `<button onclick="toggleUserBan(${u.id}, 1)" class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-extrabold text-sm rounded-2xl shadow-xs transition touch-target">🚫 Suspend User</button>`;
           }
-          adminDeleteBtn = `<button type="button" id="btn-admin-delete-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="openAdminDeleteUserModal(Number(this.dataset.uid), this.dataset.uname)" class="px-5 py-3.5 bg-white hover:bg-red-700 text-red-700 hover:text-white border-2 border-red-300 font-black text-sm rounded-2xl shadow-xs transition touch-target">🗑️ Delete &amp; Purge User</button>`;
+          adminDeleteBtn = `<button type="button" id="btn-admin-delete-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="openAdminDeleteUserModal(Number(this.dataset.uid), this.dataset.uname)" class="px-4 py-2.5 bg-white hover:bg-red-700 text-red-700 hover:text-white border-2 border-red-300 font-extrabold text-sm rounded-2xl shadow-xs transition touch-target">🗑️ Delete &amp; Purge User</button>`;
         }
         const blockSt = data.block_status || {};
         const isBlockedByMe = Boolean(blockSt.blocked_by_me);
         const isBlockedMe = Boolean(blockSt.blocked_me);
         const dmBtn = (!isBlockedByMe && !isBlockedMe && Number(u.is_banned || 0) !== 1)
-          ? `<button type="button" id="btn-profile-message-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="startOrOpenDmWithUser(Number(this.dataset.uid), this.dataset.uname)" class="px-6 py-4 bg-teal-700 hover:bg-teal-800 text-white font-black text-base rounded-2xl shadow-md shadow-teal-700/20 transition touch-target inline-flex items-center space-x-2"><span>💬</span><span>Message</span></button>`
+          ? `<button type="button" id="btn-profile-message-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="startOrOpenDmWithUser(Number(this.dataset.uid), this.dataset.uname)" class="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm sm:text-base rounded-2xl shadow-sm shadow-teal-700/20 transition touch-target inline-flex items-center space-x-2"><span>💬</span><span>Message</span></button>`
           : "";
         const blockBtn = isBlockedByMe
-          ? `<button type="button" id="btn-profile-block-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="toggleBlockUserFromProfile(Number(this.dataset.uid), this.dataset.uname, false)" class="px-4 py-3.5 bg-stone-200 hover:bg-stone-300 text-stone-800 font-extrabold text-sm rounded-2xl transition touch-target">✓ Unblock</button>`
-          : `<button type="button" id="btn-profile-block-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="toggleBlockUserFromProfile(Number(this.dataset.uid), this.dataset.uname, true)" class="px-4 py-3.5 bg-white hover:bg-red-50 text-stone-700 hover:text-red-700 border border-stone-300 hover:border-red-300 font-bold text-sm rounded-2xl transition touch-target">🚫 Block</button>`;
+          ? `<button type="button" id="btn-profile-block-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="toggleBlockUserFromProfile(Number(this.dataset.uid), this.dataset.uname, false)" class="px-4 py-2.5 bg-stone-200 hover:bg-stone-300 text-stone-800 font-extrabold text-sm rounded-2xl transition touch-target">✓ Unblock</button>`
+          : `<button type="button" id="btn-profile-block-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="toggleBlockUserFromProfile(Number(this.dataset.uid), this.dataset.uname, true)" class="px-4 py-2.5 bg-white hover:bg-red-50 text-stone-700 hover:text-red-700 border border-stone-300 hover:border-red-300 font-bold text-sm rounded-2xl transition touch-target">🚫 Block</button>`;
         actionsBox.innerHTML = `
-          <div class="flex flex-wrap gap-3 items-center">
-            <button data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" data-uemail="${escapeHtml(u.email || '')}" onclick="openModal('modal-kudos'); presetKudosRecipient(Number(this.dataset.uid), this.dataset.uname, this.dataset.uemail)" class="px-8 py-4 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-white font-black text-lg rounded-2xl shadow-lg shadow-amber-500/30 transition touch-target flex items-center space-x-2">
-              <span id="prof-give-kudos-action-label"></span>
-            </button>
-            ${dmBtn}
-            ${blockBtn}
-            ${adminBanBtn}
-            ${adminDeleteBtn}
+          <div class="flex flex-wrap items-center justify-center sm:justify-between gap-3 w-full">
+            <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+              <button data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" data-uemail="${escapeHtml(u.email || '')}" onclick="openModal('modal-kudos'); presetKudosRecipient(Number(this.dataset.uid), this.dataset.uname, this.dataset.uemail)" class="px-5 py-2.5 bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-800 hover:to-orange-800 text-white font-black text-sm sm:text-base rounded-2xl shadow-md shadow-amber-800/20 transition touch-target inline-flex items-center space-x-2">
+                <span id="prof-give-kudos-action-label"></span>
+              </button>
+              ${dmBtn}
+              ${blockBtn}
+            </div>
+            ${(adminBanBtn || adminDeleteBtn) ? `<div class="flex flex-wrap items-center justify-center sm:justify-end gap-2.5">${adminBanBtn}${adminDeleteBtn}</div>` : ""}
           </div>
         `;
         const kudosLabelEl = document.getElementById("prof-give-kudos-action-label");
@@ -6333,11 +6350,11 @@ async function loadUserProfile(targetId) {
         volBox.innerHTML = `
           <div class="volunteer-card p-6 sm:p-7 space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-stone-100 pb-4">
-              <div class="space-y-1">
+              <div class="space-y-1 flex-1 min-w-0">
                 <span class="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-teal-700">🤝 Active Community Volunteer</span>
-                <h2 class="text-xl sm:text-2xl font-black text-stone-900">${escapeHtml(vp.headline || "Available to Help")}</h2>
+                <h2 class="text-xl sm:text-2xl font-black text-stone-900 break-words">${escapeHtml(vp.headline || "Available to Help")}</h2>
               </div>
-              <div class="shrink-0">${actionBtn}</div>
+              <div class="flex flex-wrap items-center gap-2">${actionBtn}</div>
             </div>
             <div class="flex flex-wrap gap-2">${catsHtml}</div>
             <p class="text-stone-700 text-sm sm:text-base leading-relaxed">${escapeHtml(vp.skills_summary || "")}</p>
@@ -9217,18 +9234,18 @@ async function loadModerationQueue() {
 
       return `
         <div class="bg-white p-6 rounded-3xl border-2 ${isUrgent ? "border-red-400 shadow-md" : (isPending ? "border-amber-300 shadow-md" : "border-stone-200 opacity-75")} flex flex-col md:flex-row justify-between gap-6">
-          <div class="space-y-2 flex-1">
+          <div class="space-y-2 flex-1 min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               ${isUrgent ? `<span class="px-3 py-1 bg-red-600 text-white font-black text-xs rounded-full uppercase">🚨 Safety concern</span>` : ""}
               ${statusBadge}
               <span class="px-3 py-1 bg-indigo-50 text-indigo-800 font-bold text-xs rounded-full border border-indigo-200">${escapeHtml(typeLabel)} #${rep.target_id}</span>
               <span class="text-xs text-stone-400 font-bold">Reported by @${escapeHtml(rep.reporter_name || "member")} • ${escapeHtml(rep.created_at)}</span>
             </div>
-            <div class="text-lg font-black text-stone-900">${escapeHtml(rep.reason)}</div>
-            ${rep.notes ? `<p class="text-sm text-stone-600 italic bg-stone-50 p-3 rounded-xl border border-stone-200">"${escapeHtml(rep.notes)}"</p>` : ""}
-            <div class="bg-stone-100 p-4 rounded-2xl border border-stone-200 text-sm font-medium text-stone-800">
+            <div class="text-lg font-black text-stone-900 break-words">${escapeHtml(rep.reason)}</div>
+            ${rep.notes ? `<p class="text-sm text-stone-600 italic bg-stone-50 p-3 rounded-xl border border-stone-200 break-words">"${escapeHtml(rep.notes)}"</p>` : ""}
+            <div class="bg-stone-100 p-4 rounded-2xl border border-stone-200 text-sm font-medium text-stone-800 break-words">
               <div class="text-xs font-extrabold uppercase text-stone-400 mb-1">Reported Content Snippet ${rep.target_author_name ? `(Author: @${escapeHtml(rep.target_author_name)})` : ""}:</div>
-              <div class="whitespace-pre-line">${escapeHtml(rep.content_snippet)}</div>
+              <div class="whitespace-pre-line break-words">${escapeHtml(rep.content_snippet)}</div>
             </div>
           </div>
           ${isPending ? `
@@ -10200,12 +10217,39 @@ async function respondVolunteerConnection(connId, action) {
 }
 window.respondVolunteerConnection = respondVolunteerConnection;
 
-async function openVolunteerProfileModal() {
+function openVolunteerProfileModal() {
   if (!currentUser) {
+    pendingAfterAuthRoute = "/volunteer-listing";
     showToast("Please log in or sign up to list yourself as a volunteer.");
     openModal("modal-login");
     return;
   }
+  const curHash = (window.location.hash || "").replace(/^#/, "").split("?")[0];
+  if (curHash && curHash !== "/volunteer-listing" && curHash !== "/volunteer-profile") {
+    volunteerProfileReturnRoute = curHash;
+  } else if (!volunteerProfileReturnRoute) {
+    volunteerProfileReturnRoute = "/volunteer-details";
+  }
+  navigateTo("/volunteer-listing");
+}
+window.openVolunteerProfileModal = openVolunteerProfileModal;
+
+function cancelVolunteerProfileEdit() {
+  navigateTo(volunteerProfileReturnRoute || "/volunteer-details");
+}
+window.cancelVolunteerProfileEdit = cancelVolunteerProfileEdit;
+
+async function populateVolunteerProfilePage() {
+  if (!currentUser) return;
+  const backLabel = document.getElementById("btn-back-volunteer-profile-label");
+  if (backLabel) {
+    const ret = volunteerProfileReturnRoute || "/volunteer-details";
+    if (ret.startsWith("/volunteers")) backLabel.textContent = "← Back to Community Volunteers";
+    else if (ret.startsWith("/profile") || ret.startsWith("/user/")) backLabel.textContent = "← Back to Profile";
+    else if (ret === "/feed") backLabel.textContent = "← Back to Feed";
+    else backLabel.textContent = "← Back to My Volunteer Details";
+  }
+
   let myJoinedSpaces = [];
   try {
     const res = await apiFetch("/volunteers/me");
@@ -10244,7 +10288,7 @@ async function openVolunteerProfileModal() {
     catsBox.innerHTML = (volunteerCategoriesCache || []).map((cat, idx) => {
       const checked = selectedSet.has(cat.toLowerCase()) ? "checked" : "";
       return `
-        <label class="flex items-center gap-2.5 px-3 py-2 rounded-xl border border-stone-200 hover:border-teal-400 bg-stone-50/70 hover:bg-teal-50/40 cursor-pointer transition text-xs sm:text-sm font-bold text-stone-800">
+        <label class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl border border-stone-200 hover:border-teal-400 bg-stone-50/70 hover:bg-teal-50/40 cursor-pointer transition text-xs sm:text-sm font-bold text-stone-800">
           <input type="checkbox" name="vol_category" value="${escapeHtml(cat)}" id="vol-cat-${idx}" ${checked} class="w-4 h-4 accent-teal-700 rounded">
           <span>${escapeHtml(cat)}</span>
         </label>
@@ -10273,10 +10317,8 @@ async function openVolunteerProfileModal() {
       }).join("");
     }
   }
-
-  openModal("modal-volunteer-profile");
 }
-window.openVolunteerProfileModal = openVolunteerProfileModal;
+window.populateVolunteerProfilePage = populateVolunteerProfilePage;
 
 async function handleVolunteerProfileSubmit(event) {
   event.preventDefault();
@@ -10310,17 +10352,9 @@ async function handleVolunteerProfileSubmit(event) {
       }
     });
     myVolunteerProfileCache = res.profile || null;
-    closeModal("modal-volunteer-profile");
     showToast(is_active ? "🤝 Your volunteer listing is live!" : "⏸️ Your volunteer listing has been paused.");
-    if (window.location.hash.startsWith("#/volunteers")) {
-      loadVolunteersDirectory();
-    } else if (window.location.hash.startsWith("#/volunteer-details") || window.location.hash.startsWith("#/service-hours")) {
-      loadMyVolunteerListingCard();
-    } else if (window.location.hash.startsWith("#/profile") || window.location.hash.startsWith("#/user/")) {
-      loadUserProfile(currentUser.id);
-    } else {
-      navigateTo("/volunteer-details");
-    }
+    const dest = volunteerProfileReturnRoute || "/volunteer-details";
+    navigateTo(dest);
   } catch (err) {
     showToast("❌ " + (err.message || "Could not save volunteer listing."));
   } finally {
@@ -10834,14 +10868,14 @@ async function loadMyVolunteerListingCard() {
 
       listingHtml = `
         <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-stone-100 pb-4">
-          <div class="space-y-1.5">
+          <div class="space-y-1.5 flex-1 min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <h2 class="text-lg sm:text-xl font-black text-stone-900">🤝 My Volunteer Listing</h2>
               ${statusBadge}
             </div>
-            <p class="text-base sm:text-lg font-extrabold text-teal-950">${escapeHtml(p.headline || "Community Volunteer")}</p>
+            <p class="text-base sm:text-lg font-extrabold text-teal-950 break-words">${escapeHtml(p.headline || "Community Volunteer")}</p>
           </div>
-          <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <div class="flex flex-wrap items-center gap-2">
             <button type="button" onclick="openVolunteerProfileModal()" class="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs sm:text-sm transition touch-target">✏️ Edit Listing</button>
             <a href="/#/volunteers" class="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs sm:text-sm transition">Browse Directory ↗</a>
           </div>
@@ -10859,11 +10893,11 @@ async function loadMyVolunteerListingCard() {
     } else {
       listingHtml = `
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div class="space-y-1">
+          <div class="space-y-1 flex-1 min-w-0">
             <h2 class="text-lg sm:text-xl font-black text-stone-900">🤝 My Volunteer Listing</h2>
             <p class="text-sm text-stone-600 font-medium">You haven't created a volunteer listing yet. Share how you'd like to help neighbors (tutoring, tech help, errands, peer listening, and more) — you can pause or edit anytime.</p>
           </div>
-          <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <div class="flex flex-wrap items-center gap-2">
             <button type="button" onclick="openVolunteerProfileModal()" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-xs transition touch-target">🤝 List Yourself as a Volunteer</button>
             <a href="/#/volunteers" class="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-sm transition">Browse Directory ↗</a>
           </div>
