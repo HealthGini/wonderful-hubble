@@ -50,7 +50,8 @@ services:
       #   GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
       #   TURNSTILE_SITE_KEY=0x4AAAAAAA...    (Cloudflare Turnstile public site key)
       #   TURNSTILE_SECRET_KEY=0x4AAAAAAA...  (Cloudflare Turnstile server secret key)
-      #   TRUST_CLOUDFLARE_IP=1               (Enable when site traffic is proxied through Cloudflare -> Render)
+      #   TRUST_CLOUDFLARE_IP=1               (Enable when traffic is proxied through Cloudflare -> Render)
+      #   CLOUDFLARE_ORIGIN_SECRET=...        (Recommended: matches X-GoodDeeds-Origin-Secret Transform Rule header)
       # Demo accounts with known passwords are NEVER seeded unless SEED_DEMO=1 (keep 0 in prod):
       - key: SEED_DEMO
         value: "0"

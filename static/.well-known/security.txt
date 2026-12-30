@@ -1,0 +1,5 @@
+Contact: mailto:support@gooddeeds.space
+Expires: 2027-12-31T23:59:59.000Z
+Preferred-Languages: en
+Canonical: https://gooddeeds.space/.well-known/security.txt
+Policy: https://gooddeeds.space/guidelines

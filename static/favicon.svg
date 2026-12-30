@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="gd-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="52%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="gd-spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef3c7"/>
+      <stop offset="100%" stop-color="#fde68a"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#gd-bg)"/>
+  <circle cx="32" cy="32" r="24" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
+  <!-- Stylized warm heart + kindness spark -->
+  <path d="M32 48.5C32 48.5 16.5 39.2 16.5 27.2C16.5 21.8 20.7 17.8 25.8 17.8C28.8 17.8 30.8 19.3 32 21.2C33.2 19.3 35.2 17.8 38.2 17.8C43.3 17.8 47.5 21.8 47.5 27.2C47.5 39.2 32 48.5 32 48.5Z" fill="#ffffff"/>
+  <path d="M32 24.5L33.7 29.3L38.5 31L33.7 32.7L32 37.5L30.3 32.7L25.5 31L30.3 29.3Z" fill="#b45309"/>
+</svg>

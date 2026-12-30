@@ -8640,6 +8640,185 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("window.loadOnboardingChecklist = loadOnboardingChecklist", js)
         self.assertIn("window.dismissOnboardingChecklist = dismissOnboardingChecklist", js)
 
+    def test_launch_readiness_seo_standard_files_true_404_cf_secret_and_sqlite_backup(self):
+        """
+        Regression test covering pre-launch readiness hardening:
+          1. Open Graph, Twitter Card, description, canonical, theme-color, favicon, manifest tags
+             and 1200x630 PNG preview image.
+          2. Real HTTP 200 standard files (/robots.txt, /sitemap.xml, /favicon.ico, /favicon.svg,
+             /manifest.json, /.well-known/security.txt) and genuine HTTP 404 for unknown non-app paths.
+          3. Cloudflare IP anti-spoofing: CLOUDFLARE_ORIGIN_SECRET requires matching
+             X-GoodDeeds-Origin-Secret; TRUST_CLOUDFLARE_IP without secret requires Cloudflare CIDR hop.
+          4. Safe online SQLite backup via GET /api/admin/backup (Site Admin only) and
+             scripts/backup_sqlite.py create + restore verification.
+        """
+        import http.client
+        import sqlite3
+        import tempfile
+        import threading
+        from unittest import mock
+        import server as srv
+        from scripts import backup_sqlite
+
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        html = open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8").read()
+        js = open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8").read()
+
+        # 1. SEO, Open Graph, Twitter, Favicon & Manifest meta tags
+        for needle in (
+            '<meta name="description"',
+            '<meta name="theme-color" content="#0f766e">',
+            '<link rel="canonical" href="https://gooddeeds.space/">',
+            '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
+            '<link rel="icon" href="/favicon.ico"',
+            '<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">',
+            '<link rel="manifest" href="/manifest.json">',
+            'property="og:title"',
+            'property="og:description"',
+            'property="og:image" content="https://gooddeeds.space/assets/og-preview.png"',
+            'property="og:image:width" content="1200"',
+            'property="og:image:height" content="630"',
+            'name="twitter:card" content="summary_large_image"',
+            'id="btn-admin-download-backup"',
+        ):
+            self.assertIn(needle, html)
+        self.assertIn("window.downloadAdminDbBackup = downloadAdminDbBackup", js)
+        self.assertIn("prioritizes safety concerns", js)
+
+        # 2. Live HTTP server test for standard files, known SPA routes, and genuine HTTP 404s
+        httpd = srv.ThreadingHTTPServer(("127.0.0.1", 0), srv.GoodDeedsServerHandler)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            def _get(req_path, accept="text/html"):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", req_path, headers={"Host": f"127.0.0.1:{port}", "Accept": accept})
+                r = c.getresponse()
+                data = r.read()
+                c.close()
+                return r.status, r.getheader("Content-Type", ""), data
+
+            st, ct, data = _get("/robots.txt", "*/*")
+            self.assertEqual(st, 200)
+            self.assertIn(b"Sitemap: https://gooddeeds.space/sitemap.xml", data)
+
+            st, ct, data = _get("/sitemap.xml", "*/*")
+            self.assertEqual(st, 200)
+            self.assertIn(b"<urlset", data)
+            self.assertIn(b"https://gooddeeds.space/", data)
+
+            st, ct, data = _get("/favicon.ico", "*/*")
+            self.assertEqual(st, 200)
+            self.assertGreater(len(data), 100)
+
+            st, ct, data = _get("/favicon.svg", "*/*")
+            self.assertEqual(st, 200)
+            self.assertIn(b"<svg", data)
+
+            st, ct, data = _get("/manifest.json", "*/*")
+            self.assertEqual(st, 200)
+            manifest_obj = json.loads(data.decode("utf-8"))
+            self.assertEqual(manifest_obj["theme_color"], "#0f766e")
+
+            st, ct, data = _get("/.well-known/security.txt", "*/*")
+            self.assertEqual(st, 200)
+            self.assertIn(b"Contact: mailto:support@gooddeeds.space", data)
+
+            st, ct, data = _get("/assets/og-preview.png", "*/*")
+            self.assertEqual(st, 200)
+            self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+
+            # Known SPA entry path returns 200
+            st, ct, data = _get("/volunteers", "text/html")
+            self.assertEqual(st, 200)
+            self.assertIn(b"<!DOCTYPE html>", data)
+
+            # Unknown HTML route returns true HTTP 404 (not soft-404 200)
+            st, ct, data = _get("/nonexistent-page-abc123", "text/html")
+            self.assertEqual(st, 404)
+            self.assertIn(b"<!DOCTYPE html>", data)
+
+            # Unknown probe/asset returns plain HTTP 404
+            st, ct, data = _get("/wp-login.php", "*/*")
+            self.assertEqual(st, 404)
+            self.assertIn(b"404", data)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+        # 3. Cloudflare IP hardening (CIDR check & CLOUDFLARE_ORIGIN_SECRET)
+        with mock.patch.dict(os.environ, {"TRUST_CLOUDFLARE_IP": "1", "CLOUDFLARE_ORIGIN_SECRET": ""}):
+            # Non-Cloudflare direct hit to Render router: forged CF-Connecting-IP MUST be ignored
+            self.assertEqual(
+                self.handlers.get_client_ip({
+                    "X-GoodDeeds-Peer-IP": "10.0.0.5",
+                    "CF-Connecting-IP": "198.51.100.77",
+                    "X-Forwarded-For": "198.51.100.77, 172.217.14.206",
+                }),
+                "172.217.14.206",
+            )
+            # Genuine Cloudflare edge hop (162.158.0.0/15): honored
+            self.assertEqual(
+                self.handlers.get_client_ip({
+                    "X-GoodDeeds-Peer-IP": "10.0.0.5",
+                    "CF-Connecting-IP": "198.51.100.77",
+                    "X-Forwarded-For": "198.51.100.77, 162.158.10.5",
+                }),
+                "198.51.100.77",
+            )
+
+        with mock.patch.dict(os.environ, {"TRUST_CLOUDFLARE_IP": "1", "CLOUDFLARE_ORIGIN_SECRET": "cf-secret-xyz987"}):
+            # Missing or wrong secret ignores CF-Connecting-IP even from Cloudflare IP
+            self.assertEqual(
+                self.handlers.get_client_ip({
+                    "X-GoodDeeds-Peer-IP": "10.0.0.5",
+                    "CF-Connecting-IP": "198.51.100.77",
+                    "X-Forwarded-For": "198.51.100.77, 162.158.10.5",
+                    "X-GoodDeeds-Origin-Secret": "wrong-secret",
+                }),
+                "162.158.10.5",
+            )
+            # Exact matching secret honors CF-Connecting-IP
+            self.assertEqual(
+                self.handlers.get_client_ip({
+                    "X-GoodDeeds-Peer-IP": "10.0.0.5",
+                    "CF-Connecting-IP": "198.51.100.77",
+                    "X-Forwarded-For": "198.51.100.77, 162.158.10.5",
+                    "X-GoodDeeds-Origin-Secret": "cf-secret-xyz987",
+                }),
+                "198.51.100.77",
+            )
+
+        # 4. Safe online SQLite backup endpoint (Site Admin only) & restore verification script
+        st_b_guest, _, _ = self.make_request("GET", "/api/admin/backup")
+        self.assertEqual(st_b_guest, 401)
+
+        marcus_hdr = self.get_auth_headers(self.get_token("marcus@gooddeeds.space"))
+        st_b_user, _, _ = self.make_request("GET", "/api/admin/backup", headers=marcus_hdr)
+        self.assertEqual(st_b_user, 403)
+
+        maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
+        st_b_adm, b_hdrs, b_raw = self.handlers.handle_api_request("GET", "/api/admin/backup", maya_hdr, b"")
+        self.assertEqual(st_b_adm, 200)
+        self.assertIn("gooddeeds-backup-", b_hdrs.get("Content-Disposition", ""))
+        self.assertIsInstance(b_raw, (bytes, bytearray))
+        self.assertTrue(bytes(b_raw).startswith(b"SQLite format 3\x00"))
+
+        with tempfile.TemporaryDirectory(prefix="gd-backup-test-") as td:
+            dl_path = os.path.join(td, "downloaded.db")
+            with open(dl_path, "wb") as f:
+                f.write(b_raw)
+            restored = backup_sqlite.verify_restore_snapshot(dl_path)
+            self.assertEqual(restored["integrity"], "ok")
+            self.assertGreater(restored["counts"].get("users", 0), 0)
+
+            cli_dest = os.path.join(td, "cli-snap.db")
+            cli_res = backup_sqlite.create_verified_backup(self.database.DB_PATH, cli_dest)
+            self.assertEqual(cli_res["integrity"], "ok")
+            self.assertGreater(cli_res["size_bytes"], 0)
+            self.assertGreater(cli_res["user_count"], 0)
+
 
 
 

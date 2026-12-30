@@ -828,6 +828,36 @@ def verify_turnstile_token(token: str, remote_ip: str = "", expected_action: str
 
 MIN_PASSWORD_LENGTH = 8
 
+# Official published Cloudflare edge IP ranges (https://www.cloudflare.com/ips/)
+# Used as defense-in-depth when TRUST_CLOUDFLARE_IP=1 is enabled without CLOUDFLARE_ORIGIN_SECRET.
+_CLOUDFLARE_IP_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "173.245.48.0/20",
+        "103.21.244.0/22",
+        "103.22.200.0/22",
+        "103.31.4.0/22",
+        "141.101.64.0/18",
+        "108.162.192.0/18",
+        "190.93.240.0/20",
+        "188.114.96.0/20",
+        "197.234.240.0/22",
+        "198.41.128.0/17",
+        "162.158.0.0/15",
+        "104.16.0.0/13",
+        "104.24.0.0/14",
+        "172.64.0.0/13",
+        "131.0.72.0/22",
+        "2400:cb00::/32",
+        "2606:4700::/32",
+        "2803:f800::/32",
+        "2405:b500::/32",
+        "2405:8100::/32",
+        "2a06:98c0::/29",
+        "2c0f:f248::/32",
+    )
+)
+
 
 def _parse_valid_ip(raw_ip: str) -> str:
     s = str(raw_ip or "").strip()
@@ -839,30 +869,57 @@ def _parse_valid_ip(raw_ip: str) -> str:
         return ""
 
 
+def _is_cloudflare_ip(raw_ip: str) -> bool:
+    s = str(raw_ip or "").strip()
+    if not s:
+        return False
+    try:
+        addr = ipaddress.ip_address(s)
+        return any(addr in net for net in _CLOUDFLARE_IP_NETWORKS)
+    except ValueError:
+        return False
+
+
 def get_client_ip(headers):
     """
     Extracts client IP address defensively:
     - Uses verified TCP peer IP (X-GoodDeeds-Peer-IP) when present.
     - Only trusts proxy headers when arriving from a verified private/loopback reverse proxy.
-    - When TRUST_CLOUDFLARE_IP=1 is enabled in production (Cloudflare -> Render), prefers a
-      valid CF-Connecting-IP / True-Client-IP so visitors do not share Cloudflare edge IPs.
+    - Trusts CF-Connecting-IP / True-Client-IP ONLY when:
+      (a) CLOUDFLARE_ORIGIN_SECRET is configured AND matches X-GoodDeeds-Origin-Secret
+          in constant time (recommended: Cloudflare Transform Rule secret header), OR
+      (b) TRUST_CLOUDFLARE_IP=1 is enabled without a secret AND the rightmost X-Forwarded-For
+          hop connecting to the origin is genuinely inside Cloudflare's published IP ranges.
     - Otherwise selects the rightmost proxy-appended X-Forwarded-For entry (never spoofable leftmost).
     """
     if hasattr(headers, "get"):
         peer_ip = (headers.get("X-GoodDeeds-Peer-IP") or headers.get("x-gooddeeds-peer-ip") or "").strip()
         is_proxied = _is_trusted_proxy_ip(peer_ip)
         if is_proxied:
-            trust_cf = (os.environ.get("TRUST_CLOUDFLARE_IP") or "").strip().lower() in ("1", "true", "yes")
-            if trust_cf:
+            xff = headers.get("X-Forwarded-For") or headers.get("x-forwarded-for")
+            xff_parts = [p.strip() for p in str(xff).split(",") if p.strip()] if xff else []
+            rightmost_xff = xff_parts[-1] if xff_parts else ""
+
+            cf_secret = (os.environ.get("CLOUDFLARE_ORIGIN_SECRET") or "").strip()
+            trust_cf_flag = (os.environ.get("TRUST_CLOUDFLARE_IP") or "").strip().lower() in ("1", "true", "yes")
+            cf_verified = False
+            if cf_secret:
+                provided_secret = (
+                    headers.get("X-GoodDeeds-Origin-Secret")
+                    or headers.get("x-gooddeeds-origin-secret")
+                    or ""
+                ).strip()
+                cf_verified = bool(provided_secret) and secrets.compare_digest(provided_secret, cf_secret)
+            elif trust_cf_flag:
+                cf_verified = _is_cloudflare_ip(rightmost_xff)
+
+            if cf_verified:
                 for cf_hdr in ("CF-Connecting-IP", "cf-connecting-ip", "True-Client-IP", "true-client-ip"):
                     cf_val = _parse_valid_ip(headers.get(cf_hdr) or "")
                     if cf_val:
                         return cf_val
-            xff = headers.get("X-Forwarded-For") or headers.get("x-forwarded-for")
-            if xff:
-                parts = [p.strip() for p in str(xff).split(",") if p.strip()]
-                if parts:
-                    return parts[-1]
+            if rightmost_xff:
+                return rightmost_xff
             real_ip = headers.get("X-Real-IP") or headers.get("x-real-ip")
             if real_ip:
                 return str(real_ip).strip()
@@ -8847,6 +8904,64 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             "Content-Disposition": f'attachment; filename="gooddeeds-analytics-{days}d.csv"',
             "Cache-Control": "no-cache, no-store, must-revalidate",
         }, csv_body
+
+    # ================== SITE ADMIN SAFE ONLINE SQLITE BACKUP DOWNLOAD ==================
+    if path_only == "/api/admin/backup" and method == "GET":
+        if not user:
+            return error_response("Login required", 401)
+        if user.get("is_site_admin") != 1:
+            return error_response("Forbidden: Requires Site Admin status.", 403)
+        import tempfile
+        import database as _db_mod
+
+        src_path = _db_mod.DB_PATH
+        if not src_path or not os.path.exists(src_path):
+            return error_response("Database file unavailable.", 500)
+
+        tmp_fd, tmp_path = tempfile.mkstemp(prefix="gd-backup-", suffix=".db")
+        os.close(tmp_fd)
+        src_conn = None
+        dst_conn = None
+        try:
+            src_conn = sqlite3.connect(src_path, timeout=30.0)
+            dst_conn = sqlite3.connect(tmp_path)
+            src_conn.backup(dst_conn)
+            dst_conn.commit()
+            chk = dst_conn.execute("PRAGMA integrity_check").fetchone()
+            if not chk or str(chk[0]).lower() != "ok":
+                return error_response("Backup integrity check failed.", 500)
+            dst_conn.close()
+            dst_conn = None
+            src_conn.close()
+            src_conn = None
+            with open(tmp_path, "rb") as bf:
+                raw_bytes = bf.read()
+        except Exception as e:
+            print(f"⚠️ Admin DB backup failed: {e}", file=sys.stderr)
+            return error_response("Could not generate database backup.", 500)
+        finally:
+            if dst_conn is not None:
+                try:
+                    dst_conn.close()
+                except Exception:
+                    pass
+            if src_conn is not None:
+                try:
+                    src_conn.close()
+                except Exception:
+                    pass
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+
+        ts_label = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        return 200, {
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": f'attachment; filename="gooddeeds-backup-{ts_label}.db"',
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+        }, raw_bytes
 
     # ================== SOURCE CODE BROWSER ENDPOINT ==================
     if path_only in ("/api/source", "/api/code", "/api/browse") and method == "GET":

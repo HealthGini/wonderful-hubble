@@ -283,21 +283,61 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
             path = "/embed.html"
         elif is_nami_demo_route:
             path = "/demo_nami_embed.html"
-        
+
         real_static = os.path.realpath(STATIC_DIR)
         file_path = os.path.realpath(os.path.join(real_static, path.lstrip("/")))
         try:
             in_static = (os.path.commonpath([real_static, file_path]) == real_static)
         except ValueError:
             in_static = False
+
+        http_status = 200
         if (
             not in_static
             or not os.path.exists(file_path)
             or os.path.isdir(file_path)
             or file_path.endswith(".metadata.json")
         ):
-            file_path = os.path.join(real_static, "index.html")
+            norm_path = path.rstrip("/") or "/"
+            known_spa_exact = {
+                "/", "/index.html", "/feed", "/groups", "/volunteers",
+                "/volunteer-details", "/service-hours", "/messages", "/profile",
+                "/signup", "/join", "/register", "/guidelines", "/give-kudos",
+                "/send-kudos", "/analytics", "/moderation", "/outbox",
+                "/reset-password", "/verify-email", "/unsubscribe", "/create-post",
+                "/spotlight", "/code", "/source", "/browse",
+            }
+            known_spa_prefixes = (
+                "/group/", "/user/", "/kudos/", "/post/", "/posts/",
+                "/messages/", "/verify-hours/",
+            )
+            is_known_spa_route = (
+                norm_path in known_spa_exact
+                or any(norm_path.startswith(pfx) for pfx in known_spa_prefixes)
+            )
             is_embed_route = False
+            if is_known_spa_route:
+                file_path = os.path.join(real_static, "index.html")
+                http_status = 200
+            else:
+                # Unknown non-app path: return a genuine HTTP 404 (no soft-404 200s!)
+                base_seg = os.path.basename(norm_path)
+                is_asset_or_probe = (
+                    "." in base_seg
+                    or norm_path.startswith("/.well-known")
+                    or "text/html" not in (self.headers.get("Accept") or "").lower()
+                )
+                if is_asset_or_probe:
+                    self.send_response(404)
+                    self.send_security_headers()
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                    self.end_headers()
+                    self.wfile.write(b"404 - Not Found")
+                    return
+                # Browser HTML navigation to unknown page: serve SPA shell with genuine HTTP 404 status
+                file_path = os.path.join(real_static, "index.html")
+                http_status = 404
 
         if not os.path.exists(file_path):
             self.send_response(404)
@@ -317,13 +357,21 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
                 mime_type = "text/html"
             elif file_path.endswith(".woff2"):
                 mime_type = "font/woff2"
+            elif file_path.endswith(".ico"):
+                mime_type = "image/x-icon"
+            elif file_path.endswith(".xml"):
+                mime_type = "application/xml; charset=utf-8"
+            elif file_path.endswith(".json") or file_path.endswith(".webmanifest"):
+                mime_type = "application/json; charset=utf-8"
+            elif file_path.endswith(".txt"):
+                mime_type = "text/plain; charset=utf-8"
             else:
                 mime_type = "application/octet-stream"
 
         try:
             with open(file_path, "rb") as f:
                 content = f.read()
-            self.send_response(200)
+            self.send_response(http_status)
             if file_path.endswith(".svg"):
                 # Defense-in-depth: sandbox standalone SVG asset loads so no script can ever run
                 self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")

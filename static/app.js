@@ -9159,7 +9159,7 @@ async function submitContentReport(e) {
     closeModal("modal-report-content");
     showToast(data && data.already_reported
       ? "🚩 " + (data.message || "You've already reported this.")
-      : "🚩 Thank you. Your report has been submitted to the moderation team.");
+      : "🚩 Report submitted. Our moderation team reviews every report and prioritizes safety concerns.");
   } catch (err) {
     showToast("❌ " + err.message);
   } finally {
@@ -10512,6 +10512,12 @@ function exportAnalyticsCsv() {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 window.exportAnalyticsCsv = exportAnalyticsCsv;
+
+function downloadAdminDbBackup() {
+  showToast("💾 Preparing verified SQLite backup download...");
+  window.location.href = "/api/admin/backup";
+}
+window.downloadAdminDbBackup = downloadAdminDbBackup;
 
 function renderAnalyticsTrendChart(series, days) {
   const el = document.getElementById("analytics-trend-chart");
