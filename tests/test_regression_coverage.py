@@ -8706,7 +8706,25 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             st, ct, data = _get("/sitemap.xml", "*/*")
             self.assertEqual(st, 200)
             self.assertIn(b"<urlset", data)
-            self.assertIn(b"https://gooddeeds.space/", data)
+            self.assertIn(b"<loc>https://gooddeeds.space/</loc>", data)
+            self.assertEqual(data.count(b"<url>"), 1)
+            self.assertNotIn(b"/volunteers", data)
+            self.assertNotIn(b"/signup", data)
+
+            # Direct standalone /privacy and /terms pages (HTTP 200 without JS for app stores / OAuth / crawlers)
+            for priv_path in ("/privacy", "/privacy-policy"):
+                st, ct, data = _get(priv_path, "*/*")
+                self.assertEqual(st, 200, f"{priv_path} must return HTTP 200")
+                self.assertIn("text/html", ct.lower())
+                self.assertIn(b"Privacy Policy", data)
+                self.assertIn(b'rel="canonical" href="https://gooddeeds.space/privacy"', data)
+
+            for terms_path in ("/terms", "/tos", "/terms-of-service"):
+                st, ct, data = _get(terms_path, "*/*")
+                self.assertEqual(st, 200, f"{terms_path} must return HTTP 200")
+                self.assertIn("text/html", ct.lower())
+                self.assertIn(b"Terms of Service", data)
+                self.assertIn(b'rel="canonical" href="https://gooddeeds.space/terms"', data)
 
             st, ct, data = _get("/favicon.ico", "*/*")
             self.assertEqual(st, 200)

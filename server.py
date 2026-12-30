@@ -279,6 +279,10 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
 
         if path == "/":
             path = "/index.html"
+        elif path.rstrip("/") in ("/privacy", "/privacy-policy"):
+            path = "/privacy.html"
+        elif path.rstrip("/") in ("/terms", "/tos", "/terms-of-service"):
+            path = "/terms.html"
         elif is_embed_route:
             path = "/embed.html"
         elif is_nami_demo_route:

@@ -840,6 +840,13 @@ async function handleRoute() {
     openModal("modal-guidelines");
     return;
   }
+  if (path === "/privacy" || path === "/terms" || path === "/tos") {
+    const legalModal = path === "/privacy" ? "modal-privacy" : "modal-tos";
+    try { window.history.replaceState(null, "", "/#/"); } catch (_) { window.location.hash = "#/"; }
+    await handleRoute();
+    openModal(legalModal);
+    return;
+  }
 
   closeAllHeaderDropdowns();
   hideAllViews();
