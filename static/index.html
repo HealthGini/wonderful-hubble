@@ -125,6 +125,12 @@
             <button id="nav-invite-friends-btn" type="button" onclick="openInviteWebsiteModal()" class="gd-lg-flex px-4 py-2 rounded-full font-bold text-sm bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100 transition items-center space-x-1.5 shadow-sm touch-target" title="Invite Friends by Email">
               <span>💌 Invite</span>
             </button>
+
+            <!-- In-App Direct Messages Icon & Unread Badge -->
+            <a id="nav-messages-btn" href="/#/messages" class="relative p-2 rounded-full bg-stone-100 hover:bg-teal-50 text-stone-700 hover:text-teal-800 border border-stone-200 transition focus:outline-none touch-target inline-flex items-center justify-center" title="Direct Messages" aria-label="Direct Messages">
+              <span class="text-base" aria-hidden="true">💬</span>
+              <span id="messages-unread-badge" class="hidden absolute -top-1 -right-1 px-1.5 py-0.5 bg-teal-700 text-white text-[10px] font-black rounded-full shadow">0</span>
+            </a>
             
             <!-- Real-Time In-App Notifications Bell & Dropdown -->
             <div class="relative group nav-dropdown-group" id="nav-notifications-container">
@@ -159,6 +165,9 @@
                 <div class="py-1">
                   <a href="/#/profile" onclick="closeProfileDropdown()" class="block px-4 py-2.5 text-sm font-bold text-stone-700 hover:bg-stone-50 transition flex items-center space-x-2">
                     <span>👤</span><span>View My Profile →</span>
+                  </a>
+                  <a id="nav-profile-messages-link" href="/#/messages" onclick="closeProfileDropdown()" class="block px-4 py-2.5 text-sm font-bold text-teal-800 hover:bg-teal-50 transition flex items-center space-x-2">
+                    <span>💬</span><span>Direct Messages →</span>
                   </a>
                   <button type="button" onclick="closeProfileDropdown(); openVolunteerProfileModal();" class="w-full text-left px-4 py-2.5 text-sm font-bold text-teal-700 hover:bg-teal-50 transition flex items-center space-x-2">
                     <span>🤝</span><span>My Volunteer Listing →</span>
@@ -212,6 +221,7 @@
         </div>
       </div>
       <div class="space-y-1">
+        <a id="mobile-nav-messages-link" href="/#/messages" onclick="closeMobileMenu()" class="hidden block px-3 py-2 rounded-xl text-base font-bold text-teal-800 hover:bg-teal-50">💬 Direct Messages</a>
         <a href="/#/volunteers" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-teal-800 hover:bg-teal-50">🤝 Community Volunteers</a>
         <a id="mobile-nav-service-hours-link" href="/#/service-hours" onclick="closeMobileMenu()" class="hidden block px-3 py-2 rounded-xl text-base font-bold text-indigo-800 hover:bg-indigo-50">⏱️ My Service Hours</a>
         <a href="/#/groups" onclick="closeMobileMenu()" class="block px-3 py-2 rounded-xl text-base font-bold text-stone-700 hover:bg-stone-100">👥 Browse Spaces</a>
@@ -880,7 +890,7 @@
           </p>
           <div class="flex flex-wrap items-center gap-2 pt-1 text-xs font-bold text-teal-900">
             <span id="volunteers-count-badge" class="px-3 py-1 rounded-full bg-teal-100/80 border border-teal-200">Loading volunteers...</span>
-            <span class="px-3 py-1 rounded-full bg-white border border-stone-200 text-stone-600">🔒 Private email relay — emails stay hidden until you choose to reply</span>
+            <span class="px-3 py-1 rounded-full bg-white border border-stone-200 text-stone-600">🔒 Private in-app messaging — personal email addresses are never shared</span>
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-3 shrink-0">
@@ -931,6 +941,84 @@
       <!-- Volunteers Cards Grid -->
       <div id="volunteers-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         <div class="col-span-full text-center py-12 text-stone-400 font-bold">Loading community volunteers...</div>
+      </div>
+    </section>
+
+    <!-- ================== VIEW 6C: IN-APP DIRECT MESSAGES ================== -->
+    <section id="view-messages" class="hidden space-y-5">
+      <div class="gd-surface-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="space-y-1">
+          <p class="text-xs font-extrabold uppercase tracking-widest text-teal-700">Private 1-on-1 Conversations</p>
+          <h1 class="text-2xl sm:text-3xl font-black text-stone-900 tracking-tight">Direct Messages</h1>
+          <p class="text-xs sm:text-sm font-medium text-stone-600">🔒 Personal email addresses are never shared. New conversations start as a single message request until accepted.</p>
+        </div>
+        <div class="flex items-center gap-2.5 shrink-0">
+          <button type="button" id="btn-new-dm" onclick="openNewDmModal()" class="px-5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-sm transition touch-target inline-flex items-center gap-1.5">
+            <span>✏️</span><span>New Message</span>
+          </button>
+          <button type="button" onclick="loadDmInbox(activeDmThreadId)" class="px-3.5 py-2.5 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-xs sm:text-sm transition touch-target" title="Refresh inbox">↻ Refresh</button>
+        </div>
+      </div>
+
+      <div class="gd-surface-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[34rem]">
+        <!-- Left Pane: Inbox & Message Requests -->
+        <div id="dm-inbox-pane" class="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-stone-200 flex flex-col bg-stone-50/40">
+          <div class="p-3 border-b border-stone-200/80 flex items-center gap-2 bg-white">
+            <button type="button" id="dm-tab-all" onclick="setDmInboxTab('all')" class="flex-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-teal-700 text-white transition">All Messages</button>
+            <button type="button" id="dm-tab-requests" onclick="setDmInboxTab('requests')" class="flex-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-stone-100 text-stone-700 hover:bg-stone-200 transition inline-flex items-center justify-center gap-1.5">
+              <span>Requests</span>
+              <span id="dm-requests-tab-badge" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-600 text-white">0</span>
+            </button>
+          </div>
+          <div id="dm-threads-list" class="flex-1 overflow-y-auto divide-y divide-stone-200/70 max-h-[36rem]">
+            <p class="p-6 text-center text-sm font-semibold text-stone-400">Loading conversations...</p>
+          </div>
+        </div>
+
+        <!-- Right Pane: Active Thread -->
+        <div id="dm-thread-pane" class="hidden lg:flex lg:col-span-8 flex-col bg-white min-h-[34rem]">
+          <!-- Empty State -->
+          <div id="dm-empty-state" class="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-3">
+            <div class="text-4xl" aria-hidden="true">💬</div>
+            <h2 class="text-xl font-black text-stone-800">Select a conversation</h2>
+            <p class="text-sm text-stone-600 max-w-md font-medium">Choose a thread from your inbox or start a private message with any GoodDeeds member.</p>
+            <button type="button" onclick="openNewDmModal()" class="px-5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-xs transition touch-target">✏️ Start a New Message</button>
+          </div>
+
+          <!-- Active Thread View -->
+          <div id="dm-active-thread" class="hidden flex-1 flex flex-col h-full">
+            <!-- Thread Header -->
+            <div class="px-4 sm:px-5 py-3.5 border-b border-stone-200 flex items-center justify-between gap-3 bg-stone-50/60">
+              <div class="flex items-center gap-3 min-w-0">
+                <button type="button" id="btn-dm-back-inbox" onclick="backToDmInboxMobile()" class="lg:hidden px-2.5 py-1.5 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 font-extrabold text-xs touch-target">← Inbox</button>
+                <img id="dm-partner-avatar" src="/assets/avatars/avatar-1.svg" alt="Member avatar" class="w-10 h-10 rounded-full object-cover border border-teal-300 shrink-0">
+                <div class="min-w-0">
+                  <a id="dm-partner-link" href="/#/feed" class="font-black text-sm sm:text-base text-stone-900 hover:text-teal-700 truncate block">@member</a>
+                  <div id="dm-partner-sub" class="text-xs font-semibold text-stone-500 truncate">Private conversation</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" id="btn-dm-block-toggle" onclick="toggleBlockActiveDmPartner()" class="px-3 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-red-50 hover:border-red-300 hover:text-red-700 text-stone-700 font-bold text-xs transition touch-target">🚫 Block</button>
+              </div>
+            </div>
+
+            <!-- Incoming / Outgoing Message Request Banner -->
+            <div id="dm-request-banner" class="hidden px-4 sm:px-5 py-3.5 bg-amber-50/90 border-b border-amber-200 space-y-2.5"></div>
+
+            <!-- Blocked / Declined Status Banner -->
+            <div id="dm-status-banner" class="hidden px-4 sm:px-5 py-3 bg-stone-100 border-b border-stone-200 text-xs sm:text-sm font-bold text-stone-700"></div>
+
+            <!-- Messages Scroll Stream -->
+            <div id="dm-messages-list" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 max-h-[28rem] bg-white"></div>
+
+            <!-- Reply Composer -->
+            <form id="dm-reply-form" onsubmit="handleDmReplySubmit(event)" class="p-3.5 sm:p-4 border-t border-stone-200 bg-stone-50/70 flex items-end gap-2.5">
+              <label for="dm-reply-input" class="sr-only">Write a direct message</label>
+              <textarea id="dm-reply-input" rows="2" maxlength="2000" placeholder="Write a private message... (Enter to send, Shift+Enter for a new line)" onkeydown="handleDmInputKeydown(event)" class="flex-1 px-3.5 py-2.5 rounded-2xl border border-stone-300 bg-white focus:border-teal-600 text-sm font-medium text-stone-900 resize-none transition"></textarea>
+              <button type="submit" id="btn-dm-send" class="px-5 py-2.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-xs transition shrink-0 touch-target">Send ↗</button>
+            </form>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -1637,6 +1725,10 @@
 
             <p class="text-xs font-semibold text-stone-600 leading-relaxed">🤝 Every Space follows the same short <button type="button" onclick="openModal('modal-guidelines')" class="inline-link-btn text-teal-700 font-bold underline underline-offset-2 hover:text-teal-900">Community Guidelines</button>: be kind, keep it genuine, protect privacy, and put safety first.</p>
 
+            <div id="signup-turnstile-wrap" class="hidden pt-1">
+              <div id="signup-turnstile-widget" class="min-h-[65px]"></div>
+            </div>
+
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
               <label for="sup-age-terms-chk" class="flex items-start gap-2.5 text-xs font-semibold text-slate-600 leading-relaxed cursor-pointer max-w-xl">
                 <input type="checkbox" id="sup-age-terms-chk" required class="mt-0.5 w-4 h-4 rounded text-teal-700 accent-teal-700 shrink-0">
@@ -2073,6 +2165,9 @@
           <label for="forgot-pw-email" class="block font-black text-stone-700 mb-1">Account Email Address</label>
           <input type="email" id="forgot-pw-email" required placeholder="you@example.com" class="w-full px-5 py-3.5 rounded-xl border-2 border-stone-300 font-bold text-base bg-stone-50 focus:bg-white focus:border-amber-700">
         </div>
+        <div id="forgot-pw-turnstile-wrap" class="hidden">
+          <div id="forgot-pw-turnstile-widget" class="min-h-[65px]"></div>
+        </div>
         <button type="submit" class="w-full py-3.5 bg-amber-700 hover:bg-amber-800 text-white font-black text-lg rounded-2xl shadow-lg transition touch-target">
           Send Reset Link →
         </button>
@@ -2295,6 +2390,10 @@
               <span>🔔 All Space Chat messages <span class="text-xs font-normal text-stone-500">(opt-in, max 1 email / 6h per Space)</span></span>
             </label>
             <label class="flex items-center gap-2.5 cursor-pointer">
+              <input type="checkbox" id="epref-direct-messages" checked class="w-4 h-4 accent-amber-600 rounded">
+              <span>🔒 Direct messages &amp; volunteer requests <span class="text-xs font-normal text-stone-500">(private notice only, 15m cooldown)</span></span>
+            </label>
+            <label class="flex items-center gap-2.5 cursor-pointer">
               <input type="checkbox" id="epref-digest" checked class="w-4 h-4 accent-amber-600 rounded">
               <span>☀️ Weekly Joined Spaces Community Digest</span>
             </label>
@@ -2305,6 +2404,14 @@
           Save Changes ↗
         </button>
       </form>
+
+      <div id="eprof-blocked-users-section" class="pt-5 border-t border-stone-200 space-y-2.5">
+        <div class="font-black text-sm text-stone-900">🚫 Blocked Members</div>
+        <p class="text-xs font-medium text-stone-500">Blocked members cannot send you direct messages or volunteer requests.</p>
+        <div id="eprof-blocked-users-list" class="space-y-2 text-xs font-semibold text-stone-600">
+          <p class="text-stone-400">No blocked members.</p>
+        </div>
+      </div>
 
       <div id="eprof-danger-zone" class="pt-5 border-t border-red-200/80">
         <div class="p-4 rounded-2xl bg-red-50/70 border border-red-200 space-y-2.5">
@@ -2408,6 +2515,9 @@
           <div>
             <label for="supp-email" class="block font-black text-stone-700 mb-1 text-sm">Your Email Address <span class="text-red-600">*</span></label>
             <input type="email" id="supp-email" placeholder="you@example.com" class="w-full px-4 py-3 rounded-xl border-2 border-stone-300 font-semibold text-base bg-stone-50 focus:bg-white focus:border-amber-700">
+          </div>
+          <div id="support-turnstile-wrap" class="hidden">
+            <div id="support-turnstile-widget" class="min-h-[65px]"></div>
           </div>
         </div>
         <input type="text" id="supp-website" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="hidden">
@@ -3046,12 +3156,46 @@
       </div>
 
       <p class="text-xs text-stone-500 font-medium bg-stone-50 border border-stone-200/80 rounded-xl px-3.5 py-2.5">
-        🔒 GoodDeeds sends your request via in-app notification and email relay without publicly exposing personal contact details.
+        🔒 GoodDeeds opens a private in-app message thread and sends a notification email without ever exposing personal email addresses.
       </p>
 
       <div class="flex justify-end gap-3 pt-2">
         <button type="button" onclick="closeModal('modal-volunteer-connect')" class="px-5 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-sm transition">Cancel</button>
         <button type="submit" id="btn-submit-volunteer-connect" class="px-6 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-md transition touch-target">Send Connection Request ↗</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Start a New Direct Message -->
+  <dialog id="modal-new-dm" aria-labelledby="new-dm-modal-title" class="rounded-3xl p-0 max-w-lg w-[94%] bg-white overflow-hidden">
+    <div class="bg-gradient-to-r from-teal-700 to-emerald-700 px-6 py-5 text-white flex justify-between items-center">
+      <div>
+        <h3 id="new-dm-modal-title" class="text-xl font-black tracking-tight">💬 New Direct Message</h3>
+        <p class="text-teal-100 text-xs sm:text-sm font-medium mt-0.5">Message any GoodDeeds member privately in-app.</p>
+      </div>
+      <button type="button" onclick="closeModal('modal-new-dm')" class="p-2 rounded-full hover:bg-white/15 text-white font-black text-lg transition touch-target" aria-label="Close">✕</button>
+    </div>
+    <form id="new-dm-form" onsubmit="handleNewDmSubmit(event)" class="p-6 space-y-4">
+      <input type="hidden" id="new-dm-recipient-id" value="">
+      <div id="new-dm-picker-wrap" class="space-y-2">
+        <label for="new-dm-search" class="block font-extrabold text-sm text-stone-800">To (Member) *</label>
+        <input type="search" id="new-dm-search" oninput="filterNewDmRecipients(this.value)" placeholder="Search by @username..." autocomplete="off" class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50 focus:bg-white focus:border-teal-600 font-semibold text-sm text-stone-900 transition">
+        <div id="new-dm-results" class="max-h-40 overflow-y-auto rounded-xl border border-stone-200 divide-y divide-stone-100 bg-white"></div>
+      </div>
+      <div id="new-dm-selected-recipient" class="hidden p-3 rounded-2xl bg-teal-50/70 border border-teal-200 flex items-center justify-between gap-3"></div>
+
+      <div class="space-y-1.5">
+        <label for="new-dm-body" class="block font-extrabold text-sm text-stone-800">Your Message *</label>
+        <textarea id="new-dm-body" rows="4" maxlength="2000" required placeholder="Say hello or share how you'd like to connect..." class="w-full px-4 py-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus:bg-white focus:border-teal-600 font-medium text-sm text-stone-900 transition"></textarea>
+      </div>
+
+      <p class="text-xs text-stone-600 font-medium bg-stone-50 border border-stone-200/80 rounded-xl px-3.5 py-2.5">
+        🔒 First-time messages arrive as a single <strong>Message Request</strong> until accepted. Your email address is never shared.
+      </p>
+
+      <div class="flex justify-end gap-3 pt-1">
+        <button type="button" onclick="closeModal('modal-new-dm')" class="px-5 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-sm transition">Cancel</button>
+        <button type="submit" id="btn-submit-new-dm" class="px-6 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-black text-sm shadow-md transition touch-target">Send Message ↗</button>
       </div>
     </form>
   </dialog>

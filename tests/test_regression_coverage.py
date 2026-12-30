@@ -3646,13 +3646,13 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             self.assertEqual(status, 200)
             self.assertTrue(body.get("success"))
             templates = body.get("templates", [])
-            self.assertEqual(len(templates), 24)
+            self.assertEqual(len(templates), 25)
 
             expected_keys = {
                 "welcome", "email_verification", "password_reset", "security_alert",
                 "site_invitation", "space_invitation", "invite_accepted",
                 "kudos_received", "comment_received", "space_announcement",
-                "space_chat_mention", "space_chat_broadcast", "space_chat_activity", "weekly_digest",
+                "space_chat_mention", "space_chat_broadcast", "space_chat_activity", "direct_message", "weekly_digest",
                 "space_role_updated", "space_member_removed",
                 "service_hours_submitted_admin", "service_hours_reviewed",
                 "support_confirmation", "support_admin_alert", "content_report_alert", "moderation_action",
@@ -6159,15 +6159,25 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertEqual(st_me_v, 200)
         self.assertTrue(any(c["id"] == conn_id and c["status"] == "ACCEPTED" for c in me_v_body["incoming_requests"]))
 
-        # Verify relayed email logged in outbox with requester reply_to
+        # Verify privacy-first notification email logged in outbox with NO personal reply_to leaked
+        # and verify the volunteer request automatically created & synced a private DM thread
+        self.assertIsNotNone(body_conn.get("dm_thread_id"))
         conn = self.database.get_db()
         vol_mail = conn.execute(
-            "SELECT recipient_email, reply_to, template_key FROM email_outbox WHERE template_key = 'volunteer_connect' ORDER BY id DESC LIMIT 1"
+            "SELECT recipient_email, reply_to, template_key, body FROM email_outbox WHERE template_key = 'volunteer_connect' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        dm_th = conn.execute(
+            "SELECT status, volunteer_connection_id FROM dm_threads WHERE id = ?",
+            (body_conn["dm_thread_id"],),
         ).fetchone()
         conn.close()
         self.assertIsNotNone(vol_mail)
         self.assertEqual(vol_mail["recipient_email"], "arthur@gooddeeds.space")
-        self.assertEqual(vol_mail["reply_to"], "maya@gooddeeds.space")
+        self.assertIsNone(vol_mail["reply_to"])
+        self.assertIn(f"/#/messages/{body_conn['dm_thread_id']}", vol_mail["body"])
+        self.assertIsNotNone(dm_th)
+        self.assertEqual(dm_th["status"], "ACTIVE")
+        self.assertEqual(dm_th["volunteer_connection_id"], conn_id)
 
         # 5. Frontend UI & Modern Editorial styling assertions
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -7542,8 +7552,8 @@ class TestRegressionCoverage(GoodDeedsTestCase):
 
         # 5. CSP tightening & external embed assets
         csp = srv.CONTENT_SECURITY_POLICY
-        self.assertIn("script-src 'self' https://accounts.google.com;", csp)
-        self.assertIn("script-src-elem 'self' https://accounts.google.com;", csp)
+        self.assertIn("script-src 'self' https://accounts.google.com https://challenges.cloudflare.com;", csp)
+        self.assertIn("script-src-elem 'self' https://accounts.google.com https://challenges.cloudflare.com;", csp)
         self.assertIn("style-src 'self' https://fonts.googleapis.com https://accounts.google.com;", csp)
         self.assertIn("style-src-elem 'self' https://fonts.googleapis.com https://accounts.google.com;", csp)
         with open(os.path.join(base_dir, "static", "embed.html"), "r", encoding="utf-8") as f:
@@ -7970,6 +7980,490 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         )
         st_qa_me, _, _ = self.make_request("GET", "/api/auth/me", headers=qa_hdr)
         self.assertEqual(st_qa_me, 401)
+
+    def test_cloudflare_turnstile_bot_protection(self):
+        """
+        End-to-end regression test covering Cloudflare Turnstile anti-bot protection:
+        1. GET /api/auth/captcha_config & GET /api/stats expose only public site_key when configured
+           (never the secret key), and report enabled=False when unset.
+        2. When TURNSTILE_SECRET_KEY + TURNSTILE_SITE_KEY are set:
+           - POST /api/auth/signup/send_otp rejects missing/failed/wrong-action tokens (400)
+             and accepts verified tokens with action='signup' (200).
+           - POST /api/auth/signup (non-OTP path) also enforces Turnstile.
+           - POST /api/auth/forgot_password enforces Turnstile with action='forgot_password'.
+           - POST /api/support enforces Turnstile for logged-out visitors (action='support'),
+             while logged-in members can submit without CAPTCHA.
+           - Network failure contacting Cloudflare fails closed (503).
+        3. CSP allowlists https://challenges.cloudflare.com for script-src/script-src-elem/
+           connect-src/frame-src without re-introducing 'unsafe-inline'.
+        4. Frontend mounts Turnstile containers in Signup, Forgot Password, and Guest Contact Us.
+        """
+        import io
+        from unittest import mock
+        import server as srv
+
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+
+        # CSP & UI mount assertions
+        csp = srv.CONTENT_SECURITY_POLICY
+        for directive in (
+            "script-src 'self' https://accounts.google.com https://challenges.cloudflare.com;",
+            "script-src-elem 'self' https://accounts.google.com https://challenges.cloudflare.com;",
+            "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://challenges.cloudflare.com;",
+            "frame-src 'self' blob: https://accounts.google.com https://challenges.cloudflare.com;",
+        ):
+            self.assertIn(directive, csp)
+        for elem_id in (
+            'id="signup-turnstile-wrap"',
+            'id="signup-turnstile-widget"',
+            'id="forgot-pw-turnstile-wrap"',
+            'id="forgot-pw-turnstile-widget"',
+            'id="support-turnstile-wrap"',
+            'id="support-turnstile-widget"',
+        ):
+            self.assertIn(elem_id, html)
+        for js_fn in (
+            "async function mountTurnstileWidget(",
+            "window.mountTurnstileWidget = mountTurnstileWidget",
+            "window.resetTurnstileWidget = resetTurnstileWidget",
+            "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+        ):
+            self.assertIn(js_fn, js)
+
+        # Unconfigured by default -> disabled
+        with mock.patch.dict(os.environ, {"TURNSTILE_SITE_KEY": "", "TURNSTILE_SECRET_KEY": ""}):
+            st_off, _, body_off = self.make_request("GET", "/api/auth/captcha_config")
+            self.assertEqual(st_off, 200)
+            self.assertFalse(body_off.get("enabled"))
+            self.assertEqual(body_off.get("site_key"), "")
+
+        ts_env = {
+            "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+            "TURNSTILE_SECRET_KEY": "1x0000000000000000000000000000000AA",
+        }
+
+        class _FakeResp:
+            def __init__(self, payload_dict):
+                self._data = json.dumps(payload_dict).encode("utf-8")
+            def read(self):
+                return self._data
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        with mock.patch.dict(os.environ, ts_env):
+            # Config endpoint exposes public site_key only (never secret)
+            st_cfg, _, body_cfg = self.make_request("GET", "/api/auth/captcha_config")
+            self.assertEqual(st_cfg, 200)
+            self.assertTrue(body_cfg.get("enabled"))
+            self.assertEqual(body_cfg.get("site_key"), ts_env["TURNSTILE_SITE_KEY"])
+            self.assertNotIn(ts_env["TURNSTILE_SECRET_KEY"], json.dumps(body_cfg))
+
+            # 1. Signup OTP: missing token -> 400
+            st_miss, _, _ = self.make_request(
+                "POST",
+                "/api/auth/signup/send_otp",
+                body={"email": "botcheck@example.org", "password": "Password123!"},
+            )
+            self.assertEqual(st_miss, 400)
+
+            # Wrong action replay -> 400
+            with mock.patch.object(
+                self.handlers.urllib.request,
+                "urlopen",
+                return_value=_FakeResp({"success": True, "action": "support"}),
+            ):
+                st_act, _, _ = self.make_request(
+                    "POST",
+                    "/api/auth/signup/send_otp",
+                    body={"email": "botcheck@example.org", "password": "Password123!", "turnstile_token": "tok-replay"},
+                )
+                self.assertEqual(st_act, 400)
+
+            # Network error -> fail-closed 503
+            with mock.patch.object(
+                self.handlers.urllib.request,
+                "urlopen",
+                side_effect=OSError("network down"),
+            ):
+                st_err, _, _ = self.make_request(
+                    "POST",
+                    "/api/auth/signup/send_otp",
+                    body={"email": "botcheck@example.org", "password": "Password123!", "turnstile_token": "tok-net"},
+                )
+                self.assertEqual(st_err, 503)
+
+            # Valid Turnstile response for signup -> 200
+            with mock.patch.object(
+                self.handlers.urllib.request,
+                "urlopen",
+                return_value=_FakeResp({"success": True, "action": "signup"}),
+            ):
+                st_ok, _, body_ok = self.make_request(
+                    "POST",
+                    "/api/auth/signup/send_otp",
+                    body={"email": "botcheck@example.org", "password": "Password123!", "turnstile_token": "tok-valid"},
+                )
+                self.assertEqual(st_ok, 200, f"Valid Turnstile OTP failed: {body_ok}")
+
+            # Non-OTP signup bypass blocked without Turnstile token -> 400
+            st_bypass, _, _ = self.make_request(
+                "POST",
+                "/api/auth/signup",
+                body={"email": "bypassbot@example.org", "password": "Password123!"},
+            )
+            self.assertEqual(st_bypass, 400)
+
+            # 2. Forgot Password: missing token -> 400, valid token -> 200
+            st_fp_miss, _, _ = self.make_request(
+                "POST", "/api/auth/forgot_password", body={"email": "maya@gooddeeds.space"}
+            )
+            self.assertEqual(st_fp_miss, 400)
+            with mock.patch.object(
+                self.handlers.urllib.request,
+                "urlopen",
+                return_value=_FakeResp({"success": True, "action": "forgot_password"}),
+            ):
+                st_fp_ok, _, _ = self.make_request(
+                    "POST",
+                    "/api/auth/forgot_password",
+                    body={"email": "maya@gooddeeds.space", "turnstile_token": "tok-fp"},
+                )
+                self.assertEqual(st_fp_ok, 200)
+
+            # 3. Public Contact Us: guest missing token -> 400, guest valid token -> 200, logged-in member -> 200 without token
+            st_sup_miss, _, _ = self.make_request(
+                "POST",
+                "/api/support",
+                body={"sender_email": "visitor@example.org", "subject": "Hello", "message": "Testing"},
+            )
+            self.assertEqual(st_sup_miss, 400)
+            with mock.patch.object(
+                self.handlers.urllib.request,
+                "urlopen",
+                return_value=_FakeResp({"success": True, "action": "support"}),
+            ):
+                st_sup_ok, _, _ = self.make_request(
+                    "POST",
+                    "/api/support",
+                    body={
+                        "sender_email": "visitor@example.org",
+                        "subject": "Hello",
+                        "message": "Testing",
+                        "turnstile_token": "tok-sup",
+                    },
+                )
+                self.assertEqual(st_sup_ok, 200)
+
+            maya_hdr = self.get_auth_headers(self.get_token("maya@gooddeeds.space"))
+            st_sup_auth, _, _ = self.make_request(
+                "POST",
+                "/api/support",
+                headers=maya_hdr,
+                body={"subject": "Member question", "message": "No captcha needed"},
+            )
+            self.assertEqual(st_sup_auth, 200)
+
+    def test_in_app_direct_messages_requests_blocking_privacy_and_reporting(self):
+        """
+        Regression test for site-wide in-app Direct Messages (Option 1A Message Requests +
+        Option 2A Privacy-First Emails), User Blocking, DM Reporting, Coalescing, and Purge:
+          1. Guests rejected (401); self-DM rejected (400).
+          2. First DM creates a PENDING_REQUEST thread; sender cannot send follow-ups (409) until accepted.
+          3. Non-participants cannot view, post, respond, or report messages in another pair's thread (403).
+          4. DM notification email never leaks personal reply_to or message body text, and coalesces rapid
+             follow-ups within 15 minutes until the recipient reads the thread; honors email_prefs.direct_messages.
+          5. Declining a request blocks follow-ups from the initiator (403).
+          6. Blocking prevents both DMs and Volunteer Connect requests (403) and unblocking restores access.
+          7. Recipient can report a DM (target_type='DM'); Site Admin can delete it from the Moderation Queue.
+          8. Deleting an account purges all dm_threads, dm_messages, and user_blocks rows.
+          9. Frontend header icon, Messages inbox, New Message modal, Edit Profile prefs & Blocked Members exist.
+        """
+        # 1. Guest access rejected
+        st_g, _, _ = self.make_request("GET", "/api/messages/threads")
+        self.assertEqual(st_g, 401)
+        st_g_post, _, _ = self.make_request("POST", "/api/messages/threads", body={"recipient_id": 2, "body": "Hi"})
+        self.assertEqual(st_g_post, 401)
+
+        maya_tok = self.get_token("maya@gooddeeds.space")
+        marcus_tok = self.get_token("marcus@gooddeeds.space")
+        arthur_tok = self.get_token("arthur@gooddeeds.space")
+        elena_tok = self.get_token("elena@gooddeeds.space")
+        maya_hdr = self.get_auth_headers(maya_tok)
+        marcus_hdr = self.get_auth_headers(marcus_tok)
+        arthur_hdr = self.get_auth_headers(arthur_tok)
+        elena_hdr = self.get_auth_headers(elena_tok)
+
+        conn = self.database.get_db()
+        maya_id = conn.execute("SELECT id FROM users WHERE email = 'maya@gooddeeds.space'").fetchone()[0]
+        marcus_id = conn.execute("SELECT id FROM users WHERE email = 'marcus@gooddeeds.space'").fetchone()[0]
+        elena_id = conn.execute("SELECT id FROM users WHERE email = 'elena@gooddeeds.space'").fetchone()[0]
+        conn.close()
+
+        # Self-DM blocked
+        st_self, _, _ = self.make_request(
+            "POST", "/api/messages/threads", headers=maya_hdr, body={"recipient_id": maya_id, "body": "Self note"}
+        )
+        self.assertEqual(st_self, 400)
+
+        # 2. First message creates a PENDING_REQUEST thread
+        secret_text = "SUPER_PRIVATE_DM_SECRET_9911"
+        st_req, _, body_req = self.make_request(
+            "POST",
+            "/api/messages/threads",
+            headers=maya_hdr,
+            body={"recipient_id": marcus_id, "body": f"Hi Marcus! {secret_text}"},
+        )
+        self.assertEqual(st_req, 201, f"DM request failed: {body_req}")
+        self.assertEqual(body_req["thread_status"], "PENDING_REQUEST")
+        self.assertTrue(body_req["is_request"])
+        tid = body_req["thread_id"]
+        first_msg_id = body_req["message"]["id"]
+
+        # Follow-up by initiator blocked while request is pending (409)
+        st_dup, _, _ = self.make_request(
+            "POST",
+            f"/api/messages/threads/{tid}/messages",
+            headers=maya_hdr,
+            body={"body": "Are you there?"},
+        )
+        self.assertEqual(st_dup, 409)
+
+        # Initiator cannot accept their own request (403)
+        st_self_acc, _, _ = self.make_request(
+            "POST", f"/api/messages/threads/{tid}/respond", headers=maya_hdr, body={"action": "accept"}
+        )
+        self.assertEqual(st_self_acc, 403)
+
+        # Non-participant (Arthur) blocked from viewing, posting, responding (403)
+        st_a_get, _, _ = self.make_request("GET", f"/api/messages/threads/{tid}", headers=arthur_hdr)
+        self.assertEqual(st_a_get, 403)
+        st_a_post, _, _ = self.make_request(
+            "POST", f"/api/messages/threads/{tid}/messages", headers=arthur_hdr, body={"body": "Intruder"}
+        )
+        self.assertEqual(st_a_post, 403)
+
+        # 3. Verify privacy-first DM email: no reply_to, no secret text leaked in body/html
+        conn = self.database.get_db()
+        dm_mail = conn.execute(
+            "SELECT recipient_email, reply_to, subject, body, html_body FROM email_outbox "
+            "WHERE template_key = 'direct_message' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        conn.close()
+        self.assertIsNotNone(dm_mail)
+        self.assertEqual(dm_mail["recipient_email"], "marcus@gooddeeds.space")
+        self.assertIsNone(dm_mail["reply_to"])
+        self.assertNotIn(secret_text, dm_mail["body"])
+        self.assertNotIn(secret_text, dm_mail["html_body"] or "")
+        self.assertIn(f"/#/messages/{tid}", dm_mail["body"])
+
+        # Notifications endpoint reports DM unread/pending counts
+        st_notif, _, notif_body = self.make_request("GET", "/api/notifications", headers=marcus_hdr)
+        self.assertEqual(st_notif, 200)
+        self.assertGreaterEqual(notif_body.get("dm_unread_count", 0), 1)
+        self.assertGreaterEqual(notif_body.get("dm_pending_requests", 0), 1)
+
+        # 4. Recipient accepts request -> ACTIVE -> two-way chat + 15-min email coalescing
+        st_acc, _, acc_body = self.make_request(
+            "POST", f"/api/messages/threads/{tid}/respond", headers=marcus_hdr, body={"action": "accept"}
+        )
+        self.assertEqual(st_acc, 200)
+        self.assertEqual(acc_body["status"], "ACTIVE")
+
+        # Marcus reads thread first (resets cooldown)
+        st_read, _, read_body = self.make_request("GET", f"/api/messages/threads/{tid}", headers=marcus_hdr)
+        self.assertEqual(st_read, 200)
+        self.assertEqual(len(read_body["messages"]), 1)
+
+        # Maya sends message #2 -> triggers email; message #3 immediately -> coalesced (no second email)
+        st_m2, _, body_m2 = self.make_request(
+            "POST", f"/api/messages/threads/{tid}/messages", headers=maya_hdr, body={"body": "Message two!"}
+        )
+        self.assertEqual(st_m2, 201)
+        self.assertTrue(body_m2["email_notified"])
+
+        st_m3, _, body_m3 = self.make_request(
+            "POST", f"/api/messages/threads/{tid}/messages", headers=maya_hdr, body={"body": "Message three rapid!"}
+        )
+        self.assertEqual(st_m3, 201)
+        self.assertFalse(body_m3["email_notified"])
+        msg3_id = body_m3["message"]["id"]
+
+        # Marcus reads thread -> resets cooldown; Maya message #4 notifies again
+        st_read2, _, _ = self.make_request("GET", f"/api/messages/threads/{tid}", headers=marcus_hdr)
+        self.assertEqual(st_read2, 200)
+        st_m4, _, body_m4 = self.make_request(
+            "POST", f"/api/messages/threads/{tid}/messages", headers=maya_hdr, body={"body": "After reading!"}
+        )
+        self.assertEqual(st_m4, 201)
+        self.assertTrue(body_m4["email_notified"])
+
+        # Respect direct_messages email preference opt-out
+        st_pref, _, _ = self.make_request(
+            "PUT", "/api/email/preferences", headers=marcus_hdr, body={"direct_messages": False}
+        )
+        self.assertEqual(st_pref, 200)
+        self.make_request("GET", f"/api/messages/threads/{tid}", headers=marcus_hdr)
+        st_m5, _, body_m5 = self.make_request(
+            "POST", f"/api/messages/threads/{tid}/messages", headers=maya_hdr, body={"body": "Muted email test"}
+        )
+        self.assertEqual(st_m5, 201)
+        self.assertFalse(body_m5["email_notified"])
+
+        # 5. Decline flow: Arthur -> Elena, Elena declines, Arthur blocked from follow-up
+        st_ae, _, body_ae = self.make_request(
+            "POST", "/api/messages/threads", headers=arthur_hdr, body={"recipient_id": elena_id, "body": "Hi Elena"}
+        )
+        self.assertEqual(st_ae, 201)
+        ae_tid = body_ae["thread_id"]
+        st_dec, _, _ = self.make_request(
+            "POST", f"/api/messages/threads/{ae_tid}/respond", headers=elena_hdr, body={"action": "decline"}
+        )
+        self.assertEqual(st_dec, 200)
+        st_after_dec, _, _ = self.make_request(
+            "POST", f"/api/messages/threads/{ae_tid}/messages", headers=arthur_hdr, body={"body": "Trying again"}
+        )
+        self.assertEqual(st_after_dec, 403)
+
+        # 6. Blocking blocks DMs & Volunteer Connect requests; unblocking restores
+        st_blk, _, blk_body = self.make_request("POST", f"/api/users/{maya_id}/block", headers=marcus_hdr)
+        self.assertEqual(st_blk, 200)
+        self.assertTrue(blk_body["is_blocked"])
+
+        st_blks, _, blks_body = self.make_request("GET", "/api/blocks", headers=marcus_hdr)
+        self.assertEqual(st_blks, 200)
+        self.assertTrue(any(u["id"] == maya_id for u in blks_body["blocked_users"]))
+
+        st_prof_m, _, prof_m_body = self.make_request("GET", f"/api/users/{maya_id}", headers=marcus_hdr)
+        self.assertEqual(st_prof_m, 200)
+        self.assertTrue(prof_m_body["block_status"]["blocked_by_me"])
+
+        st_dm_blocked, _, _ = self.make_request(
+            "POST", f"/api/messages/threads/{tid}/messages", headers=maya_hdr, body={"body": "Blocked msg"}
+        )
+        self.assertEqual(st_dm_blocked, 403)
+
+        st_vc_blocked, _, _ = self.make_request(
+            "POST",
+            f"/api/volunteers/{marcus_id}/connect",
+            headers=maya_hdr,
+            body={"help_category": "Tutoring & Study Help", "message": "Blocked volunteer req"},
+        )
+        self.assertEqual(st_vc_blocked, 403)
+
+        # Unblock restores DM access
+        st_unblk, _, _ = self.make_request("DELETE", f"/api/users/{maya_id}/block", headers=marcus_hdr)
+        self.assertEqual(st_unblk, 200)
+        st_dm_restored, _, _ = self.make_request(
+            "POST", f"/api/messages/threads/{tid}/messages", headers=maya_hdr, body={"body": "Back in touch!"}
+        )
+        self.assertEqual(st_dm_restored, 201)
+
+        # 7. DM Reporting & Moderation Queue resolution
+        # Non-participant cannot report
+        st_rep_non, _, _ = self.make_request(
+            "POST",
+            "/api/reports",
+            headers=arthur_hdr,
+            body={"target_type": "DM", "target_id": msg3_id, "reason": "Safety concern"},
+        )
+        self.assertEqual(st_rep_non, 403)
+        # Sender cannot report own DM
+        st_rep_self, _, _ = self.make_request(
+            "POST",
+            "/api/reports",
+            headers=maya_hdr,
+            body={"target_type": "DM", "target_id": msg3_id, "reason": "Safety concern"},
+        )
+        self.assertEqual(st_rep_self, 400)
+        # Recipient reports DM -> appears in admin queue & DELETE_CONTENT removes the message
+        st_rep_ok, _, rep_body = self.make_request(
+            "POST",
+            "/api/reports",
+            headers=marcus_hdr,
+            body={"target_type": "DM", "target_id": msg3_id, "reason": "Safety concern", "notes": "Unsafe request"},
+        )
+        self.assertEqual(st_rep_ok, 201)
+        rep_id = rep_body["report_id"]
+
+        st_q, _, q_body = self.make_request("GET", "/api/admin/reports", headers=maya_hdr)
+        self.assertEqual(st_q, 200)
+        dm_rep_item = next((r for r in q_body["reports"] if r["id"] == rep_id), None)
+        self.assertIsNotNone(dm_rep_item)
+        self.assertEqual(dm_rep_item["target_type"], "DM")
+        self.assertTrue(dm_rep_item["is_urgent"])
+        self.assertIn("Message three rapid!", dm_rep_item["content_snippet"])
+
+        st_res, _, _ = self.make_request(
+            "POST", f"/api/admin/reports/{rep_id}/resolve", headers=maya_hdr, body={"action": "DELETE_CONTENT"}
+        )
+        self.assertEqual(st_res, 200)
+        conn = self.database.get_db()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM dm_messages WHERE id = ?", (msg3_id,)).fetchone()[0], 0)
+        conn.close()
+
+        # 8. Account deletion purges DM threads, messages, and blocks
+        st_su, _, su_body = self.make_request(
+            "POST",
+            "/api/auth/signup",
+            body={"email": "dmpurge@example.org", "username": "DmPurgeUser", "password": "Password123!"},
+        )
+        self.assertEqual(st_su, 201)
+        purge_hdr = self.get_auth_headers(su_body["token"])
+        purge_uid = su_body["user"]["id"]
+        st_pd, _, pd_body = self.make_request(
+            "POST", "/api/messages/threads", headers=purge_hdr, body={"recipient_id": marcus_id, "body": "Temp DM"}
+        )
+        self.assertEqual(st_pd, 201)
+        purge_tid = pd_body["thread_id"]
+        self.make_request("POST", f"/api/users/{elena_id}/block", headers=purge_hdr)
+
+        st_del, _, _ = self.make_request(
+            "DELETE",
+            "/api/users/me",
+            headers=purge_hdr,
+            body={"confirm_text": "DELETE", "password": "Password123!"},
+        )
+        self.assertEqual(st_del, 200)
+        conn = self.database.get_db()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM dm_threads WHERE id = ?", (purge_tid,)).fetchone()[0], 0)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM dm_messages WHERE thread_id = ?", (purge_tid,)).fetchone()[0], 0)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM user_blocks WHERE blocker_id = ? OR blocked_id = ?", (purge_uid, purge_uid)).fetchone()[0], 0)
+        conn.close()
+
+        # 9. Frontend UI presence assertions
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+        for elem_id in (
+            'id="nav-messages-btn"',
+            'id="messages-unread-badge"',
+            'id="mobile-nav-messages-link"',
+            'id="view-messages"',
+            'id="dm-threads-list"',
+            'id="dm-request-banner"',
+            'id="dm-reply-form"',
+            'id="modal-new-dm"',
+            'id="epref-direct-messages"',
+            'id="eprof-blocked-users-section"',
+        ):
+            self.assertIn(elem_id, html)
+        for js_fn in (
+            "window.openDmThread = openDmThread",
+            "window.handleDmReplySubmit = handleDmReplySubmit",
+            "window.respondDmRequest = respondDmRequest",
+            "window.toggleBlockActiveDmPartner = toggleBlockActiveDmPartner",
+            "window.startOrOpenDmWithUser = startOrOpenDmWithUser",
+        ):
+            self.assertIn(js_fn, js)
+
 
 
 

@@ -469,3 +469,16 @@ input[type="search"]::-ms-reveal {
 .nav-dropdown-group.nav-dropdown-open > .nav-dropdown-panel {
   display: block;
 }
+
+/* Direct messages bubble polish */
+.dm-bubble-mine {
+  background: #0f766e;
+  color: #ffffff;
+  border-radius: 1.15rem 1.15rem 0.3rem 1.15rem;
+}
+.dm-bubble-theirs {
+  background: #f5f5f4;
+  color: #1c1917;
+  border: 1px solid #e7e5e4;
+  border-radius: 1.15rem 1.15rem 1.15rem 0.3rem;
+}

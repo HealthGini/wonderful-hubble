@@ -238,6 +238,15 @@ let analyticsLatestPayload = null;
 let lastRecordedPageViewRoute = "";
 let lastRecordedPageViewTs = 0;
 
+// Direct messages & blocking state (declared before initApp to avoid TDZ)
+let dmThreadsCache = [];
+let dmInboxTab = "all";
+let activeDmThreadId = null;
+let activeDmThreadMeta = null;
+let activeDmLastMsgId = 0;
+let dmPollTimer = null;
+let dmMemberDirectoryCache = [];
+
 // Discussion thread & long post expansion state persistence
 const expandedThreads = new Set();
 const expandedLongPosts = new Set();
@@ -669,6 +678,104 @@ function setupEventListeners() {
 
 let demoLoginEnabled = false;
 let demoLoginStatusChecked = false;
+let turnstileSiteKey = "";
+let turnstileConfigLoaded = false;
+let turnstileScriptPromise = null;
+const turnstileWidgetIds = {};
+const turnstileTokens = {};
+
+async function loadTurnstileConfig() {
+  if (turnstileConfigLoaded) return turnstileSiteKey;
+  try {
+    const res = await apiFetch("/auth/captcha_config");
+    if (res && res.success) {
+      turnstileSiteKey = (res.enabled && res.site_key) ? String(res.site_key).trim() : "";
+      turnstileConfigLoaded = true;
+    }
+  } catch (_) {}
+  return turnstileSiteKey;
+}
+
+function ensureTurnstileScript() {
+  if (typeof window !== "undefined" && window.turnstile && typeof window.turnstile.render === "function") {
+    return Promise.resolve(window.turnstile);
+  }
+  if (turnstileScriptPromise) return turnstileScriptPromise;
+  turnstileScriptPromise = new Promise((resolve) => {
+    const existing = document.getElementById("cf-turnstile-script");
+    if (existing) {
+      existing.addEventListener("load", () => resolve(window.turnstile || null), { once: true });
+      existing.addEventListener("error", () => resolve(null), { once: true });
+      return;
+    }
+    const s = document.createElement("script");
+    s.id = "cf-turnstile-script";
+    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    s.async = true;
+    s.defer = true;
+    s.onload = () => resolve(window.turnstile || null);
+    s.onerror = () => {
+      turnstileScriptPromise = null;
+      resolve(null);
+    };
+    document.head.appendChild(s);
+  });
+  return turnstileScriptPromise;
+}
+
+async function mountTurnstileWidget(slotKey, containerId, wrapId, actionName) {
+  const wrapEl = document.getElementById(wrapId);
+  const containerEl = document.getElementById(containerId);
+  if (!wrapEl || !containerEl) return;
+  const siteKey = await loadTurnstileConfig();
+  if (!siteKey) {
+    wrapEl.classList.add("hidden");
+    return;
+  }
+  wrapEl.classList.remove("hidden");
+  const api = await ensureTurnstileScript();
+  if (!api || typeof api.render !== "function") return;
+  if (turnstileWidgetIds[slotKey] !== undefined) {
+    try {
+      turnstileTokens[slotKey] = "";
+      api.reset(turnstileWidgetIds[slotKey]);
+      return;
+    } catch (_) {
+      delete turnstileWidgetIds[slotKey];
+    }
+  }
+  containerEl.innerHTML = "";
+  turnstileTokens[slotKey] = "";
+  turnstileWidgetIds[slotKey] = api.render(containerEl, {
+    sitekey: siteKey,
+    action: actionName || slotKey,
+    theme: "light",
+    callback: (token) => { turnstileTokens[slotKey] = String(token || ""); },
+    "expired-callback": () => { turnstileTokens[slotKey] = ""; },
+    "error-callback": () => { turnstileTokens[slotKey] = ""; }
+  });
+}
+
+function getTurnstileToken(slotKey) {
+  if (turnstileTokens[slotKey]) return turnstileTokens[slotKey];
+  if (typeof window !== "undefined" && window.turnstile && turnstileWidgetIds[slotKey] !== undefined) {
+    try {
+      return String(window.turnstile.getResponse(turnstileWidgetIds[slotKey]) || "");
+    } catch (_) {}
+  }
+  return "";
+}
+
+function resetTurnstileWidget(slotKey) {
+  turnstileTokens[slotKey] = "";
+  if (typeof window !== "undefined" && window.turnstile && turnstileWidgetIds[slotKey] !== undefined) {
+    try {
+      window.turnstile.reset(turnstileWidgetIds[slotKey]);
+    } catch (_) {}
+  }
+}
+window.mountTurnstileWidget = mountTurnstileWidget;
+window.resetTurnstileWidget = resetTurnstileWidget;
 
 function isLocalDevHostname() {
   const loc = (typeof window !== "undefined" && window.location) || {};
@@ -697,18 +804,21 @@ async function handleRoute() {
   if ((!window.location.hash || window.location.hash === "#" || window.location.hash === "#/") &&
       (rawPathname === "/signup" || rawPathname === "/join" || rawPathname === "/register" || rawPathname === "/guidelines" ||
        rawPathname === "/give-kudos" || rawPathname === "/send-kudos" || rawPathname === "/volunteers" ||
+       rawPathname === "/messages" || rawPathname.startsWith("/messages/") ||
        rawPathname === "/analytics" || rawPathname === "/service-hours" || rawPathname.startsWith("/verify-hours/"))) {
     const routeBase = rawPathname === "/guidelines"
       ? "/guidelines"
       : rawPathname === "/volunteers"
       ? "/volunteers"
-      : (rawPathname === "/analytics"
-          ? "/analytics"
-          : (rawPathname === "/service-hours"
-              ? "/service-hours"
-              : (rawPathname.startsWith("/verify-hours/")
-                  ? rawPathname
-                  : ((rawPathname === "/give-kudos" || rawPathname === "/send-kudos") ? "/give-kudos" : "/signup"))));
+      : (rawPathname === "/messages" || rawPathname.startsWith("/messages/")
+          ? rawPathname
+          : (rawPathname === "/analytics"
+              ? "/analytics"
+              : (rawPathname === "/service-hours"
+                  ? "/service-hours"
+                  : (rawPathname.startsWith("/verify-hours/")
+                      ? rawPathname
+                      : ((rawPathname === "/give-kudos" || rawPathname === "/send-kudos") ? "/give-kudos" : "/signup")))));
     const searchQs = (window.location.search || "").replace(/^\?/, "");
     const normalizedHash = searchQs ? `#${routeBase}?${searchQs}` : `#${routeBase}`;
     try {
@@ -773,6 +883,23 @@ async function handleRoute() {
       setPageTitle("Community Volunteers");
       showView("view-volunteers");
       loadVolunteersDirectory();
+    } else if (path === "/messages" || path.startsWith("/messages/")) {
+      if (!currentUser) {
+        pendingAfterAuthRoute = rawRoute || "/messages";
+        showToast("Please log in to view your private messages.");
+        showView("view-landing");
+        loadLandingPreview();
+        populateGroupFilterDropdown();
+        loadPlatformStats();
+        openModal("modal-login");
+        return;
+      }
+      setPageTitle("Direct Messages");
+      showView("view-messages");
+      const seg = path.startsWith("/messages/") ? path.split("/")[2] : "";
+      const targetTid = (seg && /^\d+$/.test(seg)) ? Number(seg) : null;
+      const toUid = hashParams.get("to");
+      loadDmInbox(targetTid, toUid && /^\d+$/.test(toUid) ? Number(toUid) : null);
     } else if (path === "/service-hours") {
       if (!currentUser) {
         pendingAfterAuthRoute = "/service-hours";
@@ -933,7 +1060,8 @@ function navigateTo(route) {
 }
 
 function hideAllViews() {
-  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-service-hours", "view-verify-hours", "view-outbox", "view-moderation", "view-analytics", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos", "view-not-found"];
+  stopDmPolling();
+  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-messages", "view-service-hours", "view-verify-hours", "view-outbox", "view-moderation", "view-analytics", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos", "view-not-found"];
   views.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add("hidden");
@@ -1128,6 +1256,7 @@ function populateSignupPage(hashParams) {
     }
   }
   adjustPasskeyButtonsSupport();
+  mountTurnstileWidget("signup", "signup-turnstile-widget", "signup-turnstile-wrap", "signup");
 }
 window.populateSignupPage = populateSignupPage;
 
@@ -1209,6 +1338,9 @@ function openModal(modalId) {
       const suppEmail = document.getElementById("supp-email");
       if (guestFields) guestFields.classList.toggle("hidden", Boolean(currentUser));
       if (suppEmail) suppEmail.required = !currentUser;
+      if (!currentUser) {
+        mountTurnstileWidget("support", "support-turnstile-widget", "support-turnstile-wrap", "support");
+      }
     }
     if (modalId === "modal-edit-profile") populateEditProfileModal();
     if (modalId === "modal-forgot-password") {
@@ -1219,6 +1351,7 @@ function openModal(modalId) {
       if (loginEmailEl && forgotEmailEl && loginEmailEl.value.includes("@") && !forgotEmailEl.value) {
         forgotEmailEl.value = loginEmailEl.value.trim();
       }
+      mountTurnstileWidget("forgot_password", "forgot-pw-turnstile-widget", "forgot-pw-turnstile-wrap", "forgot_password");
     }
     if (modalId === "modal-login" || modalId === "modal-signup") {
       adjustPasskeyButtonsSupport();
@@ -1352,6 +1485,7 @@ function updateAuthUI(user) {
   const analyticsLink = document.getElementById("nav-analytics-link");
   const mobileAnalyticsLink = document.getElementById("mobile-nav-analytics-link");
   const mobileServiceHoursLink = document.getElementById("mobile-nav-service-hours-link");
+  const mobileMessagesLink = document.getElementById("mobile-nav-messages-link");
   if (user) {
     guestBox.classList.add("hidden");
     userBox.classList.remove("hidden");
@@ -1363,6 +1497,7 @@ function updateAuthUI(user) {
     if (analyticsLink) analyticsLink.classList.toggle("hidden", !isAdmin);
     if (mobileAnalyticsLink) mobileAnalyticsLink.classList.toggle("hidden", !isAdmin);
     if (mobileServiceHoursLink) mobileServiceHoursLink.classList.remove("hidden");
+    if (mobileMessagesLink) mobileMessagesLink.classList.remove("hidden");
     document.getElementById("nav-user-name").textContent = user.username;
     document.getElementById("nav-user-avatar").src = user.avatar_url;
     currentGroupFilter = "my_spaces";
@@ -1378,6 +1513,9 @@ function updateAuthUI(user) {
     if (analyticsLink) analyticsLink.classList.add("hidden");
     if (mobileAnalyticsLink) mobileAnalyticsLink.classList.add("hidden");
     if (mobileServiceHoursLink) mobileServiceHoursLink.classList.add("hidden");
+    if (mobileMessagesLink) mobileMessagesLink.classList.add("hidden");
+    updateMessagesUnreadBadge(0);
+    stopDmPolling();
     currentGroupFilter = "";
     stopNotificationsPolling();
   }
@@ -1541,11 +1679,17 @@ async function resendSignupOtp() {
     showToast("❌ Please enter your email address first.");
     return;
   }
+  const turnstile_token = getTurnstileToken("signup");
+  if (turnstileSiteKey && !turnstile_token) {
+    showToast("❌ Please complete the human verification check first.");
+    return;
+  }
   try {
     const res = await apiFetch("/auth/signup/send_otp", {
       method: "POST",
-      body: JSON.stringify({ email, username, password, bio })
+      body: JSON.stringify({ email, username, password, bio, turnstile_token })
     });
+    resetTurnstileWidget("signup");
     signupOtpPendingEmail = email;
     const otpInput = document.getElementById("sup-otp-code");
     if (otpInput) {
@@ -1554,6 +1698,7 @@ async function resendSignupOtp() {
     }
     showToast("📧 " + (res.message || `Sent a fresh 6-digit verification code to ${email}.`));
   } catch (err) {
+    resetTurnstileWidget("signup");
     showToast("❌ " + err.message);
   }
 }
@@ -1590,11 +1735,17 @@ async function handleSignup(e) {
   );
 
   if (!isOtpStepVisible) {
+    const turnstile_token = getTurnstileToken("signup");
+    if (turnstileSiteKey && !turnstile_token) {
+      showToast("❌ Please complete the human verification check below.");
+      return;
+    }
     try {
       const otpRes = await apiFetch("/auth/signup/send_otp", {
         method: "POST",
-        body: JSON.stringify({ email, username, password, bio })
+        body: JSON.stringify({ email, username, password, bio, turnstile_token })
       });
+      resetTurnstileWidget("signup");
       signupOtpPendingEmail = email;
       const emailLabel = document.getElementById("signup-otp-email-label");
       if (emailLabel) emailLabel.textContent = email;
@@ -1609,6 +1760,7 @@ async function handleSignup(e) {
       }
       showToast("📧 " + (otpRes.message || `We sent a 6-digit verification code to ${email}.`) + " Check your inbox or Spam folder!", 6500);
     } catch (err) {
+      resetTurnstileWidget("signup");
       showToast("❌ " + err.message);
     }
     return;
@@ -1673,11 +1825,17 @@ async function handleForgotPassword(e) {
     showToast("❌ Please enter your account email address.");
     return;
   }
+  const turnstile_token = getTurnstileToken("forgot_password");
+  if (turnstileSiteKey && !turnstile_token) {
+    showToast("❌ Please complete the human verification check first.");
+    return;
+  }
   try {
     const data = await apiFetch("/auth/forgot_password", {
       method: "POST",
-      body: JSON.stringify({ email })
+      body: JSON.stringify({ email, turnstile_token })
     });
+    resetTurnstileWidget("forgot_password");
     if (emailEl) emailEl.value = "";
     const sentBannerEl = document.getElementById("forgot-pw-sent-banner");
     if (sentBannerEl) {
@@ -1687,6 +1845,7 @@ async function handleForgotPassword(e) {
     }
     showToast("📧 " + (data.message || "If an account exists, a password reset link has been sent.") + " Check Spam and mark Not spam if needed.", 6500);
   } catch (err) {
+    resetTurnstileWidget("forgot_password");
     showToast("❌ " + err.message);
   }
 }
@@ -2621,6 +2780,10 @@ async function loadPlatformStats() {
         res.demo_login_enabled || (res.stats && res.stats.demo_login_enabled)
       );
       demoLoginStatusChecked = true;
+      if (res.turnstile_site_key !== undefined) {
+        turnstileSiteKey = (res.turnstile_enabled && res.turnstile_site_key) ? String(res.turnstile_site_key).trim() : "";
+        turnstileConfigLoaded = true;
+      }
       syncDemoLoginBanner();
     }
     if (res && res.success && res.stats) {
@@ -6100,11 +6263,22 @@ async function loadUserProfile(targetId) {
           }
           adminDeleteBtn = `<button type="button" id="btn-admin-delete-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="openAdminDeleteUserModal(Number(this.dataset.uid), this.dataset.uname)" class="px-5 py-3.5 bg-white hover:bg-red-700 text-red-700 hover:text-white border-2 border-red-300 font-black text-sm rounded-2xl shadow-xs transition touch-target">🗑️ Delete &amp; Purge User</button>`;
         }
+        const blockSt = data.block_status || {};
+        const isBlockedByMe = Boolean(blockSt.blocked_by_me);
+        const isBlockedMe = Boolean(blockSt.blocked_me);
+        const dmBtn = (!isBlockedByMe && !isBlockedMe && Number(u.is_banned || 0) !== 1)
+          ? `<button type="button" id="btn-profile-message-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="startOrOpenDmWithUser(Number(this.dataset.uid), this.dataset.uname)" class="px-6 py-4 bg-teal-700 hover:bg-teal-800 text-white font-black text-base rounded-2xl shadow-md shadow-teal-700/20 transition touch-target inline-flex items-center space-x-2"><span>💬</span><span>Message</span></button>`
+          : "";
+        const blockBtn = isBlockedByMe
+          ? `<button type="button" id="btn-profile-block-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="toggleBlockUserFromProfile(Number(this.dataset.uid), this.dataset.uname, false)" class="px-4 py-3.5 bg-stone-200 hover:bg-stone-300 text-stone-800 font-extrabold text-sm rounded-2xl transition touch-target">✓ Unblock</button>`
+          : `<button type="button" id="btn-profile-block-user" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" onclick="toggleBlockUserFromProfile(Number(this.dataset.uid), this.dataset.uname, true)" class="px-4 py-3.5 bg-white hover:bg-red-50 text-stone-700 hover:text-red-700 border border-stone-300 hover:border-red-300 font-bold text-sm rounded-2xl transition touch-target">🚫 Block</button>`;
         actionsBox.innerHTML = `
           <div class="flex flex-wrap gap-3 items-center">
             <button data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || '')}" data-uemail="${escapeHtml(u.email || '')}" onclick="openModal('modal-kudos'); presetKudosRecipient(Number(this.dataset.uid), this.dataset.uname, this.dataset.uemail)" class="px-8 py-4 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-white font-black text-lg rounded-2xl shadow-lg shadow-amber-500/30 transition touch-target flex items-center space-x-2">
               <span id="prof-give-kudos-action-label"></span>
             </button>
+            ${dmBtn}
+            ${blockBtn}
             ${adminBanBtn}
             ${adminDeleteBtn}
           </div>
@@ -6255,12 +6429,14 @@ function populateEditProfileModal() {
     "epref-space-updates": ["space_updates", true],
     "epref-chat-mentions": ["chat_mentions", true],
     "epref-chat-activity": ["chat_activity", false],
+    "epref-direct-messages": ["direct_messages", true],
     "epref-digest": ["digest", true]
   };
   Object.entries(prefFieldMap).forEach(([elId, [key, defaultVal]]) => {
     const cb = document.getElementById(elId);
     if (cb) cb.checked = prefs[key] === undefined ? defaultVal : Boolean(prefs[key]);
   });
+  loadBlockedUsersInEditProfile();
 }
 
 async function requestEmailVerification() {
@@ -6303,6 +6479,7 @@ async function handleProfileUpdate(e) {
     space_updates: document.getElementById("epref-space-updates") ? document.getElementById("epref-space-updates").checked : true,
     chat_mentions: document.getElementById("epref-chat-mentions") ? document.getElementById("epref-chat-mentions").checked : true,
     chat_activity: document.getElementById("epref-chat-activity") ? document.getElementById("epref-chat-activity").checked : false,
+    direct_messages: document.getElementById("epref-direct-messages") ? document.getElementById("epref-direct-messages").checked : true,
     digest: document.getElementById("epref-digest") ? document.getElementById("epref-digest").checked : true
   };
 
@@ -6811,6 +6988,11 @@ async function handleSupportSubmit(e) {
       showToast("❌ Please enter your email address so we can reply to you.");
       return;
     }
+    payload.turnstile_token = getTurnstileToken("support");
+    if (turnstileSiteKey && !payload.turnstile_token) {
+      showToast("❌ Please complete the human verification check first.");
+      return;
+    }
   }
 
   try {
@@ -6818,6 +7000,7 @@ async function handleSupportSubmit(e) {
       method: "POST",
       body: JSON.stringify(payload)
     });
+    if (!currentUser) resetTurnstileWidget("support");
     closeModal("modal-support");
     document.getElementById("supp-subject").value = "";
     document.getElementById("supp-message").value = "";
@@ -6832,6 +7015,7 @@ async function handleSupportSubmit(e) {
       }, 500);
     }
   } catch (err) {
+    if (!currentUser) resetTurnstileWidget("support");
     showToast("❌ " + err.message);
   }
 }
@@ -9005,7 +9189,8 @@ async function loadModerationQueue() {
       COMMENT: "Comment",
       CHAT: "Chat message",
       VOLUNTEER: "Volunteer listing",
-      VOLUNTEER_REQUEST: "Volunteer request"
+      VOLUNTEER_REQUEST: "Volunteer request",
+      DM: "Direct message"
     };
 
     container.innerHTML = reports.map(rep => {
@@ -9014,7 +9199,9 @@ async function loadModerationQueue() {
       const typeLabel = typeLabels[rep.target_type] || rep.target_type;
       const removeLabel = rep.target_type === "VOLUNTEER"
         ? "🗑️ Remove Listing"
-        : (rep.target_type === "VOLUNTEER_REQUEST" ? "🗑️ Delete Request" : "🗑️ Delete Content");
+        : (rep.target_type === "VOLUNTEER_REQUEST"
+            ? "🗑️ Delete Request"
+            : (rep.target_type === "DM" ? "🗑️ Delete Message" : "🗑️ Delete Content"));
       const statusBadge = isPending
         ? `<span class="px-3 py-1 bg-amber-100 text-amber-900 font-black text-xs rounded-full uppercase">⏳ Pending Review</span>`
         : `<span class="px-3 py-1 bg-stone-200 text-stone-700 font-bold text-xs rounded-full uppercase">✓ ${rep.status}</span>`;
@@ -9121,6 +9308,9 @@ async function loadNotifications(showToastForNew = false) {
       } else {
         badge.classList.add("hidden");
       }
+    }
+    if (typeof data.dm_unread_count === "number") {
+      updateMessagesUnreadBadge(data.dm_unread_count);
     }
 
     if (list.length > 0) {
@@ -9950,6 +10140,9 @@ async function loadMyVolunteerConnections() {
           ${c.status === "ACCEPTED" ? `
             <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'complete')" class="chat-chip-btn px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs transition">✅ Mark Completed</button>
           ` : ""}
+          ${c.dm_thread_id ? `
+            <a href="/#/messages/${Number(c.dm_thread_id)}" class="chat-chip-btn px-3 py-1 rounded-lg bg-white hover:bg-teal-100 text-teal-800 border border-teal-300 font-extrabold text-xs transition inline-flex items-center gap-1">💬 Open Chat</a>
+          ` : ""}
           <button type="button" onclick="openReportModal('VOLUNTEER_REQUEST', ${Number(c.id)})" class="ml-auto text-xs font-bold text-stone-600 hover:text-red-700 inline-flex items-center gap-1 touch-target" aria-label="Report this request"><span aria-hidden="true">🚩</span><span>Report</span></button>
         </div>
       </div>
@@ -9963,11 +10156,17 @@ async function loadMyVolunteerConnections() {
         </div>
         <div class="text-xs font-bold text-stone-700">${escapeHtml(c.help_category || "Community Support")}</div>
         <p class="text-xs text-stone-600 leading-relaxed">${escapeHtml(c.message)}</p>
-        ${c.status === "ACCEPTED" ? `
-          <div class="flex flex-wrap gap-2 pt-1">
+        <div class="flex flex-wrap gap-2 pt-1">
+          ${c.dm_thread_id ? `
+            <a href="/#/messages/${Number(c.dm_thread_id)}" class="chat-chip-btn px-3 py-1 rounded-lg bg-white hover:bg-teal-50 text-teal-800 border border-teal-300 font-extrabold text-xs transition inline-flex items-center gap-1">💬 Open Chat</a>
+          ` : ""}
+          ${c.status === "ACCEPTED" ? `
             <button type="button" onclick="respondVolunteerConnection(${Number(c.id)}, 'complete')" class="chat-chip-btn px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs transition">🌟 Mark Completed</button>
-          </div>
-        ` : ""}
+          ` : ""}
+          ${c.status === "COMPLETED" ? `
+            <a href="/#/give-kudos?recipient_id=${Number(c.volunteer_user_id)}" class="chat-chip-btn px-3 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-xs transition inline-flex items-center gap-1">✨ Send Kudos</a>
+          ` : ""}
+        </div>
       </div>
     `).join("");
 
@@ -11333,6 +11532,645 @@ async function loadPublicVerifyHours(token) {
   }
 }
 window.loadPublicVerifyHours = loadPublicVerifyHours;
+
+/* ================= IN-APP DIRECT MESSAGES & USER BLOCKING ================= */
+
+function updateMessagesUnreadBadge(count) {
+  const badge = document.getElementById("messages-unread-badge");
+  if (!badge) return;
+  const n = Number(count || 0);
+  if (n > 0) {
+    badge.textContent = n > 99 ? "99+" : String(n);
+    badge.classList.remove("hidden");
+  } else {
+    badge.classList.add("hidden");
+  }
+}
+window.updateMessagesUnreadBadge = updateMessagesUnreadBadge;
+
+function stopDmPolling() {
+  if (dmPollTimer) {
+    clearInterval(dmPollTimer);
+    dmPollTimer = null;
+  }
+}
+window.stopDmPolling = stopDmPolling;
+
+function startDmPolling() {
+  stopDmPolling();
+  dmPollTimer = setInterval(() => {
+    if (!currentUser || document.hidden) return;
+    const viewEl = document.getElementById("view-messages");
+    if (!viewEl || viewEl.classList.contains("hidden")) {
+      stopDmPolling();
+      return;
+    }
+    if (activeDmThreadId) {
+      pollActiveDmMessages();
+    } else {
+      loadDmInbox(null, null, true);
+    }
+  }, 6000);
+}
+
+function setDmInboxTab(tab) {
+  dmInboxTab = tab === "requests" ? "requests" : "all";
+  const tabAll = document.getElementById("dm-tab-all");
+  const tabReq = document.getElementById("dm-tab-requests");
+  if (tabAll) {
+    tabAll.className = dmInboxTab === "all"
+      ? "flex-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-teal-700 text-white transition"
+      : "flex-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-stone-100 text-stone-700 hover:bg-stone-200 transition";
+  }
+  if (tabReq) {
+    tabReq.className = dmInboxTab === "requests"
+      ? "flex-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-teal-700 text-white transition inline-flex items-center justify-center gap-1.5"
+      : "flex-1 px-3 py-2 rounded-xl text-xs font-extrabold bg-stone-100 text-stone-700 hover:bg-stone-200 transition inline-flex items-center justify-center gap-1.5";
+  }
+  renderDmThreadsList();
+}
+window.setDmInboxTab = setDmInboxTab;
+
+function backToDmInboxMobile() {
+  const inboxPane = document.getElementById("dm-inbox-pane");
+  const threadPane = document.getElementById("dm-thread-pane");
+  if (inboxPane) inboxPane.classList.remove("hidden");
+  if (threadPane) {
+    threadPane.classList.add("hidden");
+    threadPane.classList.remove("flex");
+  }
+  activeDmThreadId = null;
+  activeDmThreadMeta = null;
+  activeDmLastMsgId = 0;
+  try { window.history.replaceState(null, "", "/#/messages"); } catch (_) {}
+  loadDmInbox(null, null, true);
+}
+window.backToDmInboxMobile = backToDmInboxMobile;
+
+function renderDmThreadsList() {
+  const container = document.getElementById("dm-threads-list");
+  if (!container) return;
+  const reqCount = dmThreadsCache.filter(t => t.is_incoming_request && !t.is_blocked_by_me).length;
+  const reqBadge = document.getElementById("dm-requests-tab-badge");
+  if (reqBadge) {
+    if (reqCount > 0) {
+      reqBadge.textContent = String(reqCount);
+      reqBadge.classList.remove("hidden");
+    } else {
+      reqBadge.classList.add("hidden");
+    }
+  }
+
+  const filtered = dmInboxTab === "requests"
+    ? dmThreadsCache.filter(t => t.is_incoming_request)
+    : dmThreadsCache;
+
+  if (filtered.length === 0) {
+    container.innerHTML = dmInboxTab === "requests"
+      ? `<div class="p-6 text-center space-y-1"><p class="text-sm font-bold text-stone-600">No pending message requests</p><p class="text-xs text-stone-500">First-time messages from new members appear here for your approval.</p></div>`
+      : `<div class="p-6 text-center space-y-2"><p class="text-sm font-bold text-stone-600">No direct messages yet</p><p class="text-xs text-stone-500">Start a private conversation with any member or community volunteer.</p><button type="button" onclick="openNewDmModal()" class="mt-2 px-4 py-2 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs transition">✏️ New Message</button></div>`;
+    return;
+  }
+
+  container.innerHTML = filtered.map(t => {
+    const other = t.other_user || {};
+    const isActive = Number(t.id) === Number(activeDmThreadId);
+    const safeAv = escapeHtml(sanitizeSafeHttpUrl(other.avatar_url, "/assets/avatars/avatar-1.svg"));
+    const preview = t.last_message ? String(t.last_message.body || "").replace(/\s+/g, " ").trim() : "No messages yet";
+    const previewShort = preview.length > 68 ? preview.slice(0, 68) + "…" : preview;
+    const whenText = typeof formatRelativeTimestamp === "function"
+      ? formatRelativeTimestamp(t.last_message_at || t.created_at)
+      : escapeHtml(String(t.last_message_at || "").slice(0, 16));
+    let pill = "";
+    if (t.is_blocked_by_me) {
+      pill = `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-800">Blocked</span>`;
+    } else if (t.is_incoming_request) {
+      pill = `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900">Request</span>`;
+    } else if (t.is_outgoing_request) {
+      pill = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-stone-200 text-stone-700">Pending</span>`;
+    } else if (Number(t.unread_count || 0) > 0) {
+      pill = `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-teal-700 text-white">${Number(t.unread_count)}</span>`;
+    }
+
+    return `
+      <button type="button" onclick="openDmThread(${Number(t.id)})" class="w-full text-left px-4 py-3.5 hover:bg-teal-50/50 transition flex items-start gap-3 ${isActive ? "bg-teal-50/90 border-l-4 border-teal-700" : (Number(t.unread_count || 0) > 0 ? "bg-white font-semibold" : "bg-transparent")}">
+        <img src="${safeAv}" alt="${escapeHtml(other.username || "Member")}" class="w-10 h-10 rounded-full object-cover border border-stone-200 shrink-0 mt-0.5">
+        <div class="flex-1 min-w-0 space-y-0.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-extrabold text-sm text-stone-900 truncate">@${escapeHtml(other.username || "member")}</span>
+            <span class="text-[11px] font-semibold text-stone-500 shrink-0">${escapeHtml(whenText)}</span>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs text-stone-600 truncate">${escapeHtml(previewShort)}</p>
+            ${pill}
+          </div>
+        </div>
+      </button>
+    `;
+  }).join("");
+}
+
+async function loadDmInbox(selectThreadId = null, prefillUserId = null, silent = false) {
+  if (!currentUser) return;
+  try {
+    const data = await apiFetch("/messages/threads");
+    dmThreadsCache = (data && Array.isArray(data.threads)) ? data.threads : [];
+    updateMessagesUnreadBadge(data ? data.total_badge : 0);
+    renderDmThreadsList();
+
+    if (selectThreadId) {
+      await openDmThread(Number(selectThreadId));
+    } else if (prefillUserId) {
+      const existing = dmThreadsCache.find(t => t.other_user && Number(t.other_user.id) === Number(prefillUserId));
+      if (existing) {
+        await openDmThread(Number(existing.id));
+      } else {
+        openNewDmModal(Number(prefillUserId));
+      }
+    } else if (activeDmThreadId && dmThreadsCache.some(t => Number(t.id) === Number(activeDmThreadId))) {
+      // keep active thread displayed
+    } else {
+      const emptyEl = document.getElementById("dm-empty-state");
+      const activeEl = document.getElementById("dm-active-thread");
+      if (emptyEl) emptyEl.classList.remove("hidden");
+      if (activeEl) activeEl.classList.add("hidden");
+    }
+    startDmPolling();
+  } catch (err) {
+    if (!silent) showToast("❌ " + (err.message || "Could not load direct messages."));
+  }
+}
+window.loadDmInbox = loadDmInbox;
+
+function renderDmMessageBubble(m) {
+  const isMine = currentUser && Number(m.sender_id) === Number(currentUser.id);
+  const whenText = typeof formatRelativeTimestamp === "function"
+    ? formatRelativeTimestamp(m.created_at)
+    : escapeHtml(String(m.created_at || "").slice(0, 16));
+  const reportBtn = !isMine
+    ? `<button type="button" onclick="openReportModal('DM', ${Number(m.id)})" class="text-[11px] font-bold text-stone-500 hover:text-red-700 inline-flex items-center gap-0.5 ml-2" aria-label="Report this direct message" title="Report message">🚩 Report</button>`
+    : "";
+  return `
+    <div class="flex flex-col ${isMine ? "items-end" : "items-start"}" data-dm-msg-id="${Number(m.id)}">
+      <div class="max-w-[85%] sm:max-w-[75%] px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words shadow-2xs ${isMine ? "dm-bubble-mine" : "dm-bubble-theirs"}">${escapeHtml(m.body || "")}</div>
+      <div class="mt-1 px-1 flex items-center text-[11px] font-semibold text-stone-500">
+        <span>${isMine ? "You" : "@" + escapeHtml(m.sender_name || "member")} • ${escapeHtml(whenText)}</span>
+        ${reportBtn}
+      </div>
+    </div>
+  `;
+}
+
+function syncActiveDmThreadChrome(thread) {
+  activeDmThreadMeta = thread;
+  const other = thread.other_user || {};
+  const avEl = document.getElementById("dm-partner-avatar");
+  if (avEl) {
+    avEl.src = sanitizeSafeHttpUrl(other.avatar_url, "/assets/avatars/avatar-1.svg");
+    avEl.alt = other.username || "Member";
+  }
+  const linkEl = document.getElementById("dm-partner-link");
+  if (linkEl) {
+    linkEl.textContent = `@${other.username || "member"}`;
+    linkEl.href = `/#/user/${Number(other.id || 0)}`;
+  }
+  const subEl = document.getElementById("dm-partner-sub");
+  if (subEl) {
+    if (thread.volunteer_connection) {
+      subEl.textContent = `🤝 Volunteer Connection • ${thread.volunteer_connection.help_category || "Community Support"} (${thread.volunteer_connection.status || "PENDING"})`;
+    } else if (thread.status === "PENDING_REQUEST") {
+      subEl.textContent = thread.is_incoming_request ? "Incoming message request" : "Pending acceptance";
+    } else {
+      subEl.textContent = "Private conversation • Personal emails stay hidden";
+    }
+  }
+
+  const blockBtn = document.getElementById("btn-dm-block-toggle");
+  if (blockBtn) {
+    if (thread.is_blocked_by_me) {
+      blockBtn.textContent = "✓ Unblock";
+      blockBtn.className = "px-3 py-1.5 rounded-xl border border-stone-300 bg-stone-200 hover:bg-stone-300 text-stone-800 font-extrabold text-xs transition touch-target";
+    } else {
+      blockBtn.textContent = "🚫 Block";
+      blockBtn.className = "px-3 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-red-50 hover:border-red-300 hover:text-red-700 text-stone-700 font-bold text-xs transition touch-target";
+    }
+  }
+
+  const reqBanner = document.getElementById("dm-request-banner");
+  if (reqBanner) {
+    if (thread.is_incoming_request && !thread.is_blocked_by_me) {
+      reqBanner.classList.remove("hidden");
+      reqBanner.innerHTML = `
+        <div class="text-xs sm:text-sm font-bold text-amber-950">
+          ✉️ <strong>@${escapeHtml(other.username || "member")}</strong> sent you a message request. They can't send more messages until you accept.
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btn-dm-accept-request" onclick="respondDmRequest(${Number(thread.id)}, 'accept')" class="px-4 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs transition touch-target">✓ Accept</button>
+          <button type="button" id="btn-dm-decline-request" onclick="respondDmRequest(${Number(thread.id)}, 'decline')" class="px-4 py-1.5 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 font-bold text-xs transition touch-target">Decline</button>
+          <button type="button" onclick="toggleBlockActiveDmPartner()" class="px-3.5 py-1.5 rounded-xl bg-white hover:bg-red-50 text-red-700 border border-red-200 font-bold text-xs transition touch-target">🚫 Block</button>
+        </div>
+      `;
+    } else if (thread.is_outgoing_request && !thread.is_blocked_by_me && !thread.is_blocked_by_other) {
+      reqBanner.classList.remove("hidden");
+      reqBanner.innerHTML = `
+        <div class="text-xs sm:text-sm font-semibold text-stone-700">
+          ⏳ Message request sent to <strong>@${escapeHtml(other.username || "member")}</strong>. You can send follow-up messages as soon as they accept.
+        </div>
+      `;
+    } else {
+      reqBanner.classList.add("hidden");
+      reqBanner.innerHTML = "";
+    }
+  }
+
+  const statusBanner = document.getElementById("dm-status-banner");
+  if (statusBanner) {
+    if (thread.is_blocked_by_me) {
+      statusBanner.classList.remove("hidden");
+      statusBanner.innerHTML = `🚫 You have blocked @${escapeHtml(other.username || "member")}. <button type="button" onclick="toggleBlockActiveDmPartner()" class="underline font-black text-teal-800 ml-1">Unblock</button> to message again.`;
+    } else if (thread.is_blocked_by_other || (other && Number(other.is_banned || 0) === 1)) {
+      statusBanner.classList.remove("hidden");
+      statusBanner.textContent = "This conversation is currently unavailable for new messages.";
+    } else if (thread.status === "DECLINED" && !thread.can_send) {
+      statusBanner.classList.remove("hidden");
+      statusBanner.textContent = "This message request was declined.";
+    } else {
+      statusBanner.classList.add("hidden");
+      statusBanner.textContent = "";
+    }
+  }
+
+  const replyForm = document.getElementById("dm-reply-form");
+  if (replyForm) {
+    replyForm.classList.toggle("hidden", !thread.can_send);
+  }
+}
+
+async function openDmThread(threadId) {
+  if (!currentUser || !threadId) return;
+  activeDmThreadId = Number(threadId);
+  activeDmLastMsgId = 0;
+
+  // Responsive mobile switch: show thread pane, hide inbox pane on narrow screens (<1024px)
+  const inboxPane = document.getElementById("dm-inbox-pane");
+  const threadPane = document.getElementById("dm-thread-pane");
+  if (threadPane) {
+    threadPane.classList.remove("hidden");
+    threadPane.classList.add("flex");
+  }
+  if (inboxPane && window.innerWidth < 1024) {
+    inboxPane.classList.add("hidden");
+  }
+
+  const emptyEl = document.getElementById("dm-empty-state");
+  const activeEl = document.getElementById("dm-active-thread");
+  if (emptyEl) emptyEl.classList.add("hidden");
+  if (activeEl) activeEl.classList.remove("hidden");
+
+  try {
+    window.history.replaceState(null, "", `/#/messages/${activeDmThreadId}`);
+  } catch (_) {}
+
+  try {
+    const data = await apiFetch(`/messages/threads/${activeDmThreadId}`);
+    if (!data || !data.thread) return;
+    syncActiveDmThreadChrome(data.thread);
+
+    const msgs = Array.isArray(data.messages) ? data.messages : [];
+    const listEl = document.getElementById("dm-messages-list");
+    if (listEl) {
+      if (msgs.length === 0) {
+        listEl.innerHTML = `<p class="text-center text-sm text-stone-400 font-semibold py-8">No messages in this thread yet.</p>`;
+      } else {
+        listEl.innerHTML = msgs.map(renderDmMessageBubble).join("");
+        activeDmLastMsgId = Number(msgs[msgs.length - 1].id || 0);
+        listEl.scrollTop = listEl.scrollHeight;
+      }
+    }
+
+    // Clear unread count locally in inbox list & refresh badges
+    const idx = dmThreadsCache.findIndex(t => Number(t.id) === activeDmThreadId);
+    if (idx !== -1) dmThreadsCache[idx].unread_count = 0;
+    renderDmThreadsList();
+    loadNotifications(false);
+    startDmPolling();
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not open conversation."));
+  }
+}
+window.openDmThread = openDmThread;
+
+async function pollActiveDmMessages() {
+  if (!currentUser || !activeDmThreadId) return;
+  try {
+    const data = await apiFetch(`/messages/threads/${activeDmThreadId}?after_id=${activeDmLastMsgId}`);
+    if (!data || !data.thread) return;
+    syncActiveDmThreadChrome(data.thread);
+    const newMsgs = Array.isArray(data.messages) ? data.messages : [];
+    if (newMsgs.length > 0) {
+      const listEl = document.getElementById("dm-messages-list");
+      if (listEl) {
+        const atBottom = (listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight) < 80;
+        newMsgs.forEach(m => {
+          if (!listEl.querySelector(`[data-dm-msg-id="${Number(m.id)}"]`)) {
+            listEl.insertAdjacentHTML("beforeend", renderDmMessageBubble(m));
+          }
+          activeDmLastMsgId = Math.max(activeDmLastMsgId, Number(m.id || 0));
+        });
+        if (atBottom) listEl.scrollTop = listEl.scrollHeight;
+      }
+      loadDmInbox(null, null, true);
+    }
+  } catch (_) {}
+}
+
+function handleDmInputKeydown(event) {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    const form = document.getElementById("dm-reply-form");
+    if (form) form.requestSubmit();
+  }
+}
+window.handleDmInputKeydown = handleDmInputKeydown;
+
+async function handleDmReplySubmit(event) {
+  event.preventDefault();
+  if (!activeDmThreadId) return;
+  const input = document.getElementById("dm-reply-input");
+  const btn = document.getElementById("btn-dm-send");
+  const body = (input ? input.value : "").trim();
+  if (!body) return;
+  if (btn) btn.disabled = true;
+  try {
+    const data = await apiFetch(`/messages/threads/${activeDmThreadId}/messages`, {
+      method: "POST",
+      body: { body }
+    });
+    if (input) input.value = "";
+    if (data && data.message) {
+      const listEl = document.getElementById("dm-messages-list");
+      if (listEl) {
+        if (!listEl.querySelector(`[data-dm-msg-id="${Number(data.message.id)}"]`)) {
+          listEl.insertAdjacentHTML("beforeend", renderDmMessageBubble(data.message));
+        }
+        activeDmLastMsgId = Math.max(activeDmLastMsgId, Number(data.message.id || 0));
+        listEl.scrollTop = listEl.scrollHeight;
+      }
+    }
+    await openDmThread(activeDmThreadId);
+    loadDmInbox(null, null, true);
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not send message."));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+window.handleDmReplySubmit = handleDmReplySubmit;
+
+async function respondDmRequest(threadId, action) {
+  try {
+    const data = await apiFetch(`/messages/threads/${Number(threadId)}/respond`, {
+      method: "POST",
+      body: { action }
+    });
+    showToast(action === "accept" ? "✅ " + (data.message || "Message request accepted!") : "Message request declined.");
+    if (action === "decline") {
+      activeDmThreadId = null;
+      activeDmThreadMeta = null;
+      await loadDmInbox(null, null, true);
+      backToDmInboxMobile();
+    } else {
+      await loadDmInbox(Number(threadId), null, true);
+    }
+    loadNotifications(false);
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not update message request."));
+  }
+}
+window.respondDmRequest = respondDmRequest;
+
+async function toggleBlockActiveDmPartner() {
+  if (!activeDmThreadMeta || !activeDmThreadMeta.other_user) return;
+  const other = activeDmThreadMeta.other_user;
+  const shouldBlock = !activeDmThreadMeta.is_blocked_by_me;
+  if (shouldBlock && !confirm(`Block @${other.username}? They will no longer be able to send you direct messages or volunteer requests.`)) {
+    return;
+  }
+  try {
+    const data = await apiFetch(`/users/${Number(other.id)}/block`, {
+      method: shouldBlock ? "POST" : "DELETE"
+    });
+    showToast(shouldBlock ? `🚫 ${data.message || "Member blocked."}` : `✓ ${data.message || "Member unblocked."}`);
+    await openDmThread(activeDmThreadId);
+    loadDmInbox(null, null, true);
+    loadNotifications(false);
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not update block status."));
+  }
+}
+window.toggleBlockActiveDmPartner = toggleBlockActiveDmPartner;
+
+async function toggleBlockUserFromProfile(targetUid, username, shouldBlock) {
+  if (!currentUser) return;
+  if (shouldBlock && !confirm(`Block @${username}? They will no longer be able to send you direct messages or volunteer requests.`)) {
+    return;
+  }
+  try {
+    const data = await apiFetch(`/users/${Number(targetUid)}/block`, {
+      method: shouldBlock ? "POST" : "DELETE"
+    });
+    showToast(shouldBlock ? `🚫 ${data.message || "Member blocked."}` : `✓ ${data.message || "Member unblocked."}`);
+    loadUserProfile(targetUid);
+    loadNotifications(false);
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not update block status."));
+  }
+}
+window.toggleBlockUserFromProfile = toggleBlockUserFromProfile;
+
+async function loadBlockedUsersInEditProfile() {
+  const listEl = document.getElementById("eprof-blocked-users-list");
+  if (!listEl || !currentUser) return;
+  try {
+    const data = await apiFetch("/blocks");
+    const blocked = (data && Array.isArray(data.blocked_users)) ? data.blocked_users : [];
+    if (blocked.length === 0) {
+      listEl.innerHTML = `<p class="text-stone-400">No blocked members.</p>`;
+      return;
+    }
+    listEl.innerHTML = blocked.map(b => `
+      <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-stone-50 border border-stone-200">
+        <span class="font-bold text-stone-800">@${escapeHtml(b.username)}</span>
+        <button type="button" onclick="unblockFromEditProfile(${Number(b.id)})" class="px-3 py-1 rounded-lg bg-white hover:bg-stone-200 border border-stone-300 text-stone-700 font-bold text-xs transition">Unblock</button>
+      </div>
+    `).join("");
+  } catch (_) {}
+}
+
+async function unblockFromEditProfile(targetUid) {
+  try {
+    const data = await apiFetch(`/users/${Number(targetUid)}/block`, { method: "DELETE" });
+    showToast(`✓ ${data.message || "Member unblocked."}`);
+    loadBlockedUsersInEditProfile();
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not unblock member."));
+  }
+}
+window.unblockFromEditProfile = unblockFromEditProfile;
+
+async function startOrOpenDmWithUser(targetUid, username = "") {
+  if (!currentUser) {
+    showToast("Please log in to send direct messages.");
+    openModal("modal-login");
+    return;
+  }
+  try {
+    const data = await apiFetch("/messages/threads");
+    const threads = (data && Array.isArray(data.threads)) ? data.threads : [];
+    const existing = threads.find(t => t.other_user && Number(t.other_user.id) === Number(targetUid));
+    if (existing) {
+      navigateTo(`/messages/${Number(existing.id)}`);
+      return;
+    }
+  } catch (_) {}
+  openNewDmModal(Number(targetUid), username);
+}
+window.startOrOpenDmWithUser = startOrOpenDmWithUser;
+
+async function openNewDmModal(preselectUid = null, preselectUsername = "") {
+  if (!currentUser) {
+    showToast("Please log in to send direct messages.");
+    openModal("modal-login");
+    return;
+  }
+  const hiddenId = document.getElementById("new-dm-recipient-id");
+  const pickerWrap = document.getElementById("new-dm-picker-wrap");
+  const selWrap = document.getElementById("new-dm-selected-recipient");
+  const searchEl = document.getElementById("new-dm-search");
+  const bodyEl = document.getElementById("new-dm-body");
+  if (hiddenId) hiddenId.value = "";
+  if (searchEl) searchEl.value = "";
+  if (bodyEl) bodyEl.value = "";
+  if (pickerWrap) pickerWrap.classList.remove("hidden");
+  if (selWrap) {
+    selWrap.classList.add("hidden");
+    selWrap.innerHTML = "";
+  }
+
+  try {
+    const res = await apiFetch("/users");
+    dmMemberDirectoryCache = ((res && Array.isArray(res.users)) ? res.users : [])
+      .filter(u => Number(u.id) !== Number(currentUser.id));
+  } catch (_) {
+    dmMemberDirectoryCache = [];
+  }
+
+  if (preselectUid) {
+    const found = dmMemberDirectoryCache.find(u => Number(u.id) === Number(preselectUid));
+    selectNewDmRecipient(
+      Number(preselectUid),
+      found ? found.username : (preselectUsername || `member_${preselectUid}`),
+      found ? found.avatar_url : "/assets/avatars/avatar-1.svg"
+    );
+  } else {
+    filterNewDmRecipients("");
+  }
+  openModal("modal-new-dm");
+}
+window.openNewDmModal = openNewDmModal;
+
+function filterNewDmRecipients(query) {
+  const resultsEl = document.getElementById("new-dm-results");
+  if (!resultsEl) return;
+  const q = String(query || "").trim().toLowerCase().replace(/^@/, "");
+  const matches = dmMemberDirectoryCache
+    .filter(u => !q || String(u.username || "").toLowerCase().includes(q))
+    .slice(0, 12);
+  if (matches.length === 0) {
+    resultsEl.innerHTML = `<p class="px-3.5 py-3 text-xs font-semibold text-stone-400">No matching members found.</p>`;
+    return;
+  }
+  resultsEl.innerHTML = matches.map(u => {
+    const safeAv = escapeHtml(sanitizeSafeHttpUrl(u.avatar_url, "/assets/avatars/avatar-1.svg"));
+    return `
+      <button type="button" data-uid="${Number(u.id)}" data-uname="${escapeHtml(u.username || "")}" data-av="${safeAv}" onclick="selectNewDmRecipient(Number(this.dataset.uid), this.dataset.uname, this.dataset.av)" class="w-full text-left px-3.5 py-2.5 hover:bg-teal-50 flex items-center gap-2.5 transition">
+        <img src="${safeAv}" alt="${escapeHtml(u.username || "")}" class="w-8 h-8 rounded-full object-cover border border-stone-200 shrink-0">
+        <div class="min-w-0">
+          <div class="text-sm font-extrabold text-stone-900 truncate">@${escapeHtml(u.username || "")}</div>
+          ${u.bio ? `<div class="text-xs text-stone-500 truncate">${escapeHtml(u.bio)}</div>` : ""}
+        </div>
+      </button>
+    `;
+  }).join("");
+}
+window.filterNewDmRecipients = filterNewDmRecipients;
+
+function selectNewDmRecipient(uid, username, avatarUrl) {
+  const hiddenId = document.getElementById("new-dm-recipient-id");
+  const pickerWrap = document.getElementById("new-dm-picker-wrap");
+  const selWrap = document.getElementById("new-dm-selected-recipient");
+  if (hiddenId) hiddenId.value = String(uid);
+  if (pickerWrap) pickerWrap.classList.add("hidden");
+  if (selWrap) {
+    const safeAv = escapeHtml(sanitizeSafeHttpUrl(avatarUrl, "/assets/avatars/avatar-1.svg"));
+    selWrap.classList.remove("hidden");
+    selWrap.innerHTML = `
+      <div class="flex items-center gap-2.5 min-w-0">
+        <img src="${safeAv}" alt="${escapeHtml(username)}" class="w-9 h-9 rounded-full object-cover border border-teal-300 shrink-0">
+        <div class="min-w-0">
+          <div class="text-xs font-bold text-teal-800 uppercase tracking-wider">Sending to</div>
+          <div class="text-sm font-black text-stone-900 truncate">@${escapeHtml(username)}</div>
+        </div>
+      </div>
+      <button type="button" onclick="clearNewDmRecipient()" class="text-xs font-bold text-stone-600 hover:text-stone-900 underline shrink-0">Change</button>
+    `;
+  }
+}
+window.selectNewDmRecipient = selectNewDmRecipient;
+
+function clearNewDmRecipient() {
+  const hiddenId = document.getElementById("new-dm-recipient-id");
+  const pickerWrap = document.getElementById("new-dm-picker-wrap");
+  const selWrap = document.getElementById("new-dm-selected-recipient");
+  if (hiddenId) hiddenId.value = "";
+  if (pickerWrap) pickerWrap.classList.remove("hidden");
+  if (selWrap) {
+    selWrap.classList.add("hidden");
+    selWrap.innerHTML = "";
+  }
+  filterNewDmRecipients(document.getElementById("new-dm-search")?.value || "");
+}
+window.clearNewDmRecipient = clearNewDmRecipient;
+
+async function handleNewDmSubmit(event) {
+  event.preventDefault();
+  const recipId = Number(document.getElementById("new-dm-recipient-id")?.value || 0);
+  const body = (document.getElementById("new-dm-body")?.value || "").trim();
+  if (!recipId) {
+    showToast("❌ Please select a member to message.");
+    return;
+  }
+  if (!body) {
+    showToast("❌ Please enter a message.");
+    return;
+  }
+  const btn = document.getElementById("btn-submit-new-dm");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await apiFetch("/messages/threads", {
+      method: "POST",
+      body: { recipient_id: recipId, body }
+    });
+    closeModal("modal-new-dm");
+    showToast(data.is_request ? "💬 Message request sent!" : "💬 Message sent!");
+    navigateTo(`/messages/${Number(data.thread_id)}`);
+  } catch (err) {
+    showToast("❌ " + (err.message || "Could not send message."));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+window.handleNewDmSubmit = handleNewDmSubmit;
 
 
 

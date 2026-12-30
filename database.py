@@ -1810,11 +1810,64 @@ def init_db():
         message TEXT NOT NULL,
         preferred_reply TEXT DEFAULT '',
         status TEXT DEFAULT 'PENDING',
+        dm_thread_id INTEGER DEFAULT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (volunteer_user_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (requester_user_id) REFERENCES users(id) ON DELETE CASCADE
     )
     """)
+    cursor.execute("PRAGMA table_info(volunteer_connections)")
+    vc_cols = {row[1] for row in cursor.fetchall()}
+    if "dm_thread_id" not in vc_cols:
+        cursor.execute("ALTER TABLE volunteer_connections ADD COLUMN dm_thread_id INTEGER DEFAULT NULL")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS dm_threads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_a_id INTEGER NOT NULL,
+        user_b_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING_REQUEST',
+        initiated_by INTEGER NOT NULL,
+        volunteer_connection_id INTEGER DEFAULT NULL,
+        user_a_last_read_id INTEGER DEFAULT 0,
+        user_b_last_read_id INTEGER DEFAULT 0,
+        user_a_last_emailed_at DATETIME DEFAULT NULL,
+        user_b_last_emailed_at DATETIME DEFAULT NULL,
+        last_message_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(user_a_id, user_b_id),
+        FOREIGN KEY (user_a_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_b_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (initiated_by) REFERENCES users(id) ON DELETE CASCADE
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_dm_threads_user_a ON dm_threads(user_a_id, last_message_at DESC)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_dm_threads_user_b ON dm_threads(user_b_id, last_message_at DESC)")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS dm_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thread_id INTEGER NOT NULL,
+        sender_id INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (thread_id) REFERENCES dm_threads(id) ON DELETE CASCADE,
+        FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_dm_messages_thread ON dm_messages(thread_id, id ASC)")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS user_blocks (
+        blocker_id INTEGER NOT NULL,
+        blocked_id INTEGER NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (blocker_id, blocked_id),
+        FOREIGN KEY (blocker_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (blocked_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id)")
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS service_hours (

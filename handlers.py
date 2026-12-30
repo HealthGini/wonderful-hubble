@@ -7,6 +7,7 @@ reactions, comments, groups management, invitations, and the spotlight system.
 """
 
 import os
+import sys
 import re
 import io
 import csv
@@ -71,6 +72,7 @@ from email_templates import (
     build_test_diagnostic_email,
     build_volunteer_connect_email,
     build_volunteer_connection_status_email,
+    build_direct_message_email,
     build_service_hours_submitted_admin_email,
     build_service_hours_reviewed_email,
     get_all_template_previews,
@@ -226,7 +228,7 @@ def sanitize_avatar_or_icon_url(raw_url: str, default_url: str = "/assets/avatar
     return default_url
 
 
-REPORT_TARGET_TYPES = ("POST", "KUDOS", "COMMENT", "CHAT", "VOLUNTEER", "VOLUNTEER_REQUEST")
+REPORT_TARGET_TYPES = ("POST", "KUDOS", "COMMENT", "CHAT", "VOLUNTEER", "VOLUNTEER_REQUEST", "DM")
 REPORT_TARGET_LABELS = {
     "POST": "post",
     "KUDOS": "kudos",
@@ -234,6 +236,7 @@ REPORT_TARGET_LABELS = {
     "CHAT": "chat message",
     "VOLUNTEER": "volunteer listing",
     "VOLUNTEER_REQUEST": "volunteer request",
+    "DM": "direct message",
 }
 REPORT_RESOLVE_ACTIONS = ("DISMISS", "DELETE_CONTENT", "BAN_AUTHOR")
 SAFETY_REPORT_PREFIX = "safety concern"
@@ -340,7 +343,311 @@ def lookup_report_target(cursor, target_type, target_id):
                 author_name=row["username"] or "",
                 recipient_id=row["volunteer_user_id"],
             )
+    elif target_type == "DM":
+        cursor.execute(
+            "SELECT m.body, m.sender_id, t.user_a_id, t.user_b_id, u.username "
+            "FROM dm_messages m JOIN dm_threads t ON m.thread_id = t.id "
+            "LEFT JOIN users u ON m.sender_id = u.id WHERE m.id = ?",
+            (target_id,),
+        )
+        row = cursor.fetchone()
+        if row:
+            other_uid = row["user_b_id"] if row["sender_id"] == row["user_a_id"] else row["user_a_id"]
+            info.update(
+                exists=True,
+                snippet=row["body"],
+                author_id=row["sender_id"],
+                author_name=row["username"] or "",
+                recipient_id=other_uid,
+            )
     return info
+
+
+DM_EMAIL_COOLDOWN_SECONDS = 900  # 15 minutes per-thread email coalescing
+
+
+def _canonical_dm_pair(uid1: int, uid2: int) -> tuple:
+    a, b = int(uid1), int(uid2)
+    return (a, b) if a < b else (b, a)
+
+
+def _get_block_state(cursor, uid: int, other_uid: int) -> tuple:
+    """Returns (blocked_by_me: bool, blocked_me: bool)."""
+    cursor.execute(
+        "SELECT blocker_id, blocked_id FROM user_blocks "
+        "WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
+        (int(uid), int(other_uid), int(other_uid), int(uid)),
+    )
+    rows = cursor.fetchall()
+    blocked_by_me = any(int(r["blocker_id"]) == int(uid) for r in rows)
+    blocked_me = any(int(r["blocker_id"]) == int(other_uid) for r in rows)
+    return blocked_by_me, blocked_me
+
+
+def _is_timestamp_within_seconds(ts_str, seconds: int) -> bool:
+    if not ts_str:
+        return False
+    try:
+        clean = str(ts_str).strip().replace("T", " ").split(".")[0].rstrip("Z")
+        dt = datetime.datetime.strptime(clean, "%Y-%m-%d %H:%M:%S")
+        now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        return (now_utc - dt).total_seconds() < float(seconds)
+    except Exception:
+        return False
+
+
+def _get_dm_unread_summary(cursor, uid: int) -> dict:
+    uid_i = int(uid)
+    cursor.execute(
+        """
+        SELECT COUNT(*)
+        FROM dm_messages m
+        JOIN dm_threads t ON m.thread_id = t.id
+        WHERE (
+            (t.user_a_id = ? AND m.id > COALESCE(t.user_a_last_read_id, 0))
+            OR (t.user_b_id = ? AND m.id > COALESCE(t.user_b_last_read_id, 0))
+        )
+        AND m.sender_id != ?
+        AND NOT (t.status = 'DECLINED' AND t.initiated_by != ?)
+        AND NOT EXISTS (
+            SELECT 1 FROM user_blocks b
+            WHERE b.blocker_id = ? AND b.blocked_id = m.sender_id
+        )
+        """,
+        (uid_i, uid_i, uid_i, uid_i, uid_i),
+    )
+    unread_messages = int(cursor.fetchone()[0] or 0)
+    cursor.execute(
+        """
+        SELECT COUNT(*)
+        FROM dm_threads t
+        WHERE (t.user_a_id = ? OR t.user_b_id = ?)
+          AND t.status = 'PENDING_REQUEST'
+          AND t.initiated_by != ?
+          AND NOT EXISTS (
+              SELECT 1 FROM user_blocks b
+              WHERE b.blocker_id = ? AND b.blocked_id = t.initiated_by
+          )
+        """,
+        (uid_i, uid_i, uid_i, uid_i),
+    )
+    pending_requests = int(cursor.fetchone()[0] or 0)
+    return {
+        "unread_messages": unread_messages,
+        "pending_requests": pending_requests,
+        "total_badge": max(unread_messages, pending_requests),
+    }
+
+
+def _send_dm_notification_email_if_due(
+    conn, cursor, thread_row, recipient_row, sender_username: str, is_request: bool, base_url: str
+) -> bool:
+    """
+    Sends a privacy-first DM notification email (zero message text, zero Reply-To)
+    if recipient has direct_messages enabled and hasn't been emailed for this thread
+    within the 15-minute coalescing cooldown.
+    """
+    if not recipient_row or not recipient_row["email"]:
+        return False
+    if not is_email_pref_enabled(recipient_row["email_prefs"], "direct_messages"):
+        return False
+    recip_uid = int(recipient_row["id"])
+    is_user_a = (recip_uid == int(thread_row["user_a_id"]))
+    emailed_col = "user_a_last_emailed_at" if is_user_a else "user_b_last_emailed_at"
+    last_emailed_at = thread_row[emailed_col]
+    if not is_request and _is_timestamp_within_seconds(last_emailed_at, DM_EMAIL_COOLDOWN_SECONDS):
+        return False
+
+    now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute(f"UPDATE dm_threads SET {emailed_col} = ? WHERE id = ?", (now_str, int(thread_row["id"])))
+    unsub_tok = ensure_user_unsubscribe_token(conn, recip_uid)
+    unsub_url = build_unsubscribe_url(base_url, unsub_tok, "direct_messages")
+    conn.commit()
+    dispatch_email_template(
+        recipient_row["email"],
+        build_direct_message_email(
+            recipient_username=recipient_row["username"],
+            sender_username=sender_username,
+            thread_id=int(thread_row["id"]),
+            is_request=is_request,
+            unsubscribe_url=unsub_url,
+            base_url=base_url,
+        ),
+        reply_to=None,
+        unsubscribe_url=unsub_url,
+    )
+    return True
+
+
+def _create_or_post_dm(
+    conn,
+    cursor,
+    sender_user: dict,
+    recipient_uid: int,
+    raw_body: str,
+    base_url: str,
+    volunteer_connection_id: int = None,
+    skip_email: bool = False,
+    allow_volunteer_bypass_pending: bool = False,
+) -> tuple:
+    """
+    Core DM creation / message posting engine enforcing Message Requests (Option 1A),
+    blocking, moderation, and rate limits.
+    Returns (ok: bool, result_or_error, http_status: int).
+    """
+    sender_uid = int(sender_user["id"])
+    recip_uid = int(recipient_uid)
+    if sender_uid == recip_uid:
+        return False, "You cannot send a direct message to yourself.", 400
+
+    body_clean = str(raw_body or "").strip()
+    if not body_clean:
+        return False, "Please write a message before sending.", 400
+    if len(body_clean) > 2000:
+        return False, "Direct messages must be 2,000 characters or fewer.", 400
+
+    ok_mod, mod_err = check_content_moderation(sender_user, [body_clean])
+    if not ok_mod:
+        return False, mod_err, 400
+
+    cursor.execute(
+        "SELECT id, username, email, email_prefs, COALESCE(is_banned, 0) as is_banned FROM users WHERE id = ?",
+        (recip_uid,),
+    )
+    recip_row = cursor.fetchone()
+    if not recip_row or int(recip_row["is_banned"] or 0) == 1:
+        return False, "Recipient not found or unavailable.", 404
+
+    blocked_by_me, blocked_me = _get_block_state(cursor, sender_uid, recip_uid)
+    if blocked_by_me:
+        return False, "You have blocked this member. Unblock them first to send a message.", 403
+    if blocked_me:
+        return False, "You cannot send a message to this member.", 403
+
+    ua, ub = _canonical_dm_pair(sender_uid, recip_uid)
+    cursor.execute("SELECT * FROM dm_threads WHERE user_a_id = ? AND user_b_id = ?", (ua, ub))
+    t_row = cursor.fetchone()
+    is_new_request = False
+
+    if not t_row:
+        ok_new_rl, new_rl_err = check_auth_rate_limit(
+            "dm_new_thread", str(sender_uid), max_requests=10, window_seconds=3600.0
+        )
+        if not ok_new_rl:
+            return False, new_rl_err, 429
+        ok_rl, rl_err = check_auth_rate_limit("dm_send", str(sender_uid), max_requests=30, window_seconds=300.0)
+        if not ok_rl:
+            return False, rl_err, 429
+
+        cursor.execute(
+            """
+            INSERT INTO dm_threads (user_a_id, user_b_id, status, initiated_by, volunteer_connection_id)
+            VALUES (?, ?, 'PENDING_REQUEST', ?, ?)
+            """,
+            (ua, ub, sender_uid, volunteer_connection_id),
+        )
+        thread_id = cursor.lastrowid
+        is_new_request = True
+    else:
+        thread_id = int(t_row["id"])
+        t_status = str(t_row["status"] or "ACTIVE").upper()
+        t_init = int(t_row["initiated_by"])
+
+        if t_status == "DECLINED":
+            if t_init == sender_uid and not allow_volunteer_bypass_pending:
+                return False, "This message request was declined.", 403
+            # If the decliner chooses to reach out (or volunteer request restarts it), reopen cleanly
+            new_st = "PENDING_REQUEST" if (allow_volunteer_bypass_pending and t_init == sender_uid) else "ACTIVE"
+            cursor.execute(
+                "UPDATE dm_threads SET status = ?, initiated_by = ?, volunteer_connection_id = COALESCE(?, volunteer_connection_id) WHERE id = ?",
+                (new_st, sender_uid if new_st == "PENDING_REQUEST" else t_init, volunteer_connection_id, thread_id),
+            )
+            is_new_request = (new_st == "PENDING_REQUEST")
+        elif t_status == "PENDING_REQUEST":
+            if t_init == sender_uid:
+                if not allow_volunteer_bypass_pending:
+                    cursor.execute(
+                        "SELECT COUNT(*) FROM dm_messages WHERE thread_id = ? AND sender_id = ?",
+                        (thread_id, sender_uid),
+                    )
+                    sent_cnt = int(cursor.fetchone()[0] or 0)
+                    if sent_cnt >= 1:
+                        return (
+                            False,
+                            f"Waiting for @{recip_row['username']} to accept your message request before you can send follow-up messages.",
+                            409,
+                        )
+            else:
+                # Recipient replying directly accepts the message request automatically
+                cursor.execute("UPDATE dm_threads SET status = 'ACTIVE' WHERE id = ?", (thread_id,))
+                if t_row["volunteer_connection_id"]:
+                    cursor.execute(
+                        "UPDATE volunteer_connections SET status = 'ACCEPTED' WHERE id = ? AND status = 'PENDING'",
+                        (int(t_row["volunteer_connection_id"]),),
+                    )
+
+        ok_rl, rl_err = check_auth_rate_limit("dm_send", str(sender_uid), max_requests=30, window_seconds=300.0)
+        if not ok_rl:
+            return False, rl_err, 429
+
+        if volunteer_connection_id:
+            cursor.execute(
+                "UPDATE dm_threads SET volunteer_connection_id = ? WHERE id = ?",
+                (volunteer_connection_id, thread_id),
+            )
+
+    cursor.execute(
+        "INSERT INTO dm_messages (thread_id, sender_id, body) VALUES (?, ?, ?)",
+        (thread_id, sender_uid, body_clean),
+    )
+    msg_id = cursor.lastrowid
+    read_col = "user_a_last_read_id" if sender_uid == ua else "user_b_last_read_id"
+    now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute(
+        f"UPDATE dm_threads SET {read_col} = ?, last_message_at = ? WHERE id = ?",
+        (msg_id, now_str, thread_id),
+    )
+
+    if not skip_email:
+        notif_type = "DM_REQUEST" if is_new_request else "DM_MESSAGE"
+        notif_text = (
+            f"💬 @{sender_user['username']} sent you a message request."
+            if is_new_request
+            else f"💬 New direct message from @{sender_user['username']}."
+        )
+        create_in_app_notification(
+            conn,
+            recip_uid,
+            sender_uid,
+            notif_type,
+            thread_id,
+            notif_text,
+            f"/#/messages/{thread_id}",
+        )
+
+    conn.commit()
+    cursor.execute("SELECT * FROM dm_threads WHERE id = ?", (thread_id,))
+    fresh_thread = cursor.fetchone()
+    cursor.execute(
+        "SELECT m.*, u.username as sender_name, u.avatar_url as sender_avatar "
+        "FROM dm_messages m JOIN users u ON m.sender_id = u.id WHERE m.id = ?",
+        (msg_id,),
+    )
+    fresh_msg = dict(cursor.fetchone())
+
+    email_sent = False
+    if not skip_email:
+        email_sent = _send_dm_notification_email_if_due(
+            conn, cursor, fresh_thread, recip_row, sender_user["username"], is_new_request, base_url
+        )
+
+    return True, {
+        "thread_id": thread_id,
+        "thread_status": fresh_thread["status"],
+        "is_request": is_new_request,
+        "message": fresh_msg,
+        "email_notified": email_sent,
+    }, 201
 
 
 def purge_user_account(cursor, target_uid: int, target_email: str, target_username: str) -> dict:
@@ -397,6 +704,12 @@ def purge_user_account(cursor, target_uid: int, target_email: str, target_userna
         "AND target_id IN (SELECT id FROM volunteer_connections WHERE volunteer_user_id = ? OR requester_user_id = ?)",
         (uid, uid),
     )
+    cursor.execute(
+        "DELETE FROM content_reports WHERE target_type = 'DM' "
+        "AND target_id IN (SELECT m.id FROM dm_messages m JOIN dm_threads t ON m.thread_id = t.id "
+        "WHERE t.user_a_id = ? OR t.user_b_id = ?)",
+        (uid, uid),
+    )
 
     # Clean up string-keyed invite/OTP tables and actor notifications
     if email_clean:
@@ -418,6 +731,12 @@ def purge_user_account(cursor, target_uid: int, target_email: str, target_userna
     cursor.execute("DELETE FROM auth_email_tokens WHERE user_id = ?", (uid,))
     cursor.execute("DELETE FROM volunteer_connections WHERE volunteer_user_id = ? OR requester_user_id = ?", (uid, uid))
     cursor.execute("DELETE FROM volunteer_profiles WHERE user_id = ?", (uid,))
+    cursor.execute(
+        "DELETE FROM dm_messages WHERE thread_id IN (SELECT id FROM dm_threads WHERE user_a_id = ? OR user_b_id = ?)",
+        (uid, uid),
+    )
+    cursor.execute("DELETE FROM dm_threads WHERE user_a_id = ? OR user_b_id = ?", (uid, uid))
+    cursor.execute("DELETE FROM user_blocks WHERE blocker_id = ? OR blocked_id = ?", (uid, uid))
     cursor.execute("DELETE FROM service_hours WHERE user_id = ?", (uid,))
     cursor.execute("DELETE FROM reactions WHERE user_id = ?", (uid,))
     cursor.execute("DELETE FROM comments WHERE user_id = ?", (uid,))
@@ -429,6 +748,82 @@ def purge_user_account(cursor, target_uid: int, target_email: str, target_userna
 
     cursor.execute("DELETE FROM users WHERE id = ?", (uid,))
     return counts
+
+
+def get_turnstile_config() -> tuple:
+    """Returns (site_key, secret_key) for Cloudflare Turnstile from environment variables."""
+    site_key = (os.environ.get("TURNSTILE_SITE_KEY") or "").strip()
+    secret_key = (os.environ.get("TURNSTILE_SECRET_KEY") or "").strip()
+    return site_key, secret_key
+
+
+def is_turnstile_enabled() -> bool:
+    """True when Cloudflare Turnstile server-side verification is configured."""
+    site_key, secret_key = get_turnstile_config()
+    return bool(secret_key and site_key) or bool(secret_key)
+
+
+def _extract_turnstile_token(body: dict) -> str:
+    if not isinstance(body, dict):
+        return ""
+    for key in ("turnstile_token", "cf-turnstile-response", "captcha_token"):
+        val = str(body.get(key) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def verify_turnstile_token(token: str, remote_ip: str = "", expected_action: str = "") -> tuple:
+    """
+    Verifies a Cloudflare Turnstile token against challenges.cloudflare.com/turnstile/v0/siteverify.
+    Returns (is_valid: bool, error_message: str | None, http_status: int).
+    No-ops cleanly when TURNSTILE_SECRET_KEY is unset (local dev / automated tests);
+    fails closed whenever Turnstile is configured.
+    """
+    _site_key, secret_key = get_turnstile_config()
+    if not secret_key:
+        return True, None, 200
+
+    tok = str(token or "").strip()
+    if not tok:
+        return False, "Please complete the human verification check and try again.", 400
+    if len(tok) > 2048:
+        return False, "Invalid human verification token. Please refresh and try again.", 400
+
+    form_fields = {
+        "secret": secret_key,
+        "response": tok,
+    }
+    if remote_ip:
+        form_fields["remoteip"] = str(remote_ip).strip()
+
+    try:
+        encoded = urllib.parse.urlencode(form_fields).encode("utf-8")
+        req = urllib.request.Request(
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+            data=encoded,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "GoodDeeds/1.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            payload = json.loads(raw)
+    except Exception as e:
+        print(f"⚠️ Turnstile verification error: {e}", file=sys.stderr)
+        return False, "Human verification could not be completed right now. Please try again.", 503
+
+    if not isinstance(payload, dict) or payload.get("success") is not True:
+        return False, "Human verification failed or expired. Please try again.", 400
+
+    if expected_action:
+        returned_action = str(payload.get("action") or "").strip().lower()
+        if returned_action and returned_action != expected_action.strip().lower():
+            return False, "Human verification mismatch. Please refresh and try again.", 400
+
+    return True, None, 200
 
 
 def get_client_ip(headers):
@@ -2441,6 +2836,9 @@ def _record_post_dispatch_activity(method, path, headers, body_bytes, status, re
         route = "/volunteers"
         if isinstance(req_body, dict) and req_body.get("help_category"):
             meta["category"] = req_body.get("help_category")
+    elif (path_only == "/api/messages/threads" or (path_only.startswith("/api/messages/threads/") and path_only.endswith("/messages"))) and method == "POST":
+        event_type = "dm_sent"
+        route = "/messages"
     elif path_only == "/api/service-hours" and method == "POST":
         event_type = "service_hours_logged"
         route = "/service-hours"
@@ -2540,12 +2938,31 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             if not x_requested_with and sec_fetch_site != "same-origin":
                 return error_response("Forbidden: Missing CSRF custom header (X-Requested-With).", 403)
 
-    # ================== PLATFORM STATS ENDPOINTS ==================
+    # ================== PLATFORM STATS & CAPTCHA CONFIG ENDPOINTS ==================
+    if path_only in ("/api/auth/captcha_config", "/api/captcha/config") and method == "GET":
+        ts_site_key, ts_secret_key = get_turnstile_config()
+        ts_enabled = bool(ts_site_key and ts_secret_key)
+        return json_response({
+            "success": True,
+            "provider": "turnstile" if ts_enabled else "none",
+            "enabled": ts_enabled,
+            "site_key": ts_site_key if ts_enabled else "",
+        })
+
     if path_only in ("/api/stats", "/api/landing_stats", "/stats", "/landing_stats") and method == "GET":
         stats = get_platform_stats()
         demo_enabled = is_demo_seed_enabled()
+        ts_site_key, ts_secret_key = get_turnstile_config()
+        ts_enabled = bool(ts_site_key and ts_secret_key)
         stats["demo_login_enabled"] = demo_enabled
-        return json_response({"success": True, "stats": stats, "demo_login_enabled": demo_enabled})
+        stats["turnstile_enabled"] = ts_enabled
+        return json_response({
+            "success": True,
+            "stats": stats,
+            "demo_login_enabled": demo_enabled,
+            "turnstile_enabled": ts_enabled,
+            "turnstile_site_key": ts_site_key if ts_enabled else "",
+        })
 
     # ================== AUTH ENDPOINTS ==================
     # 1. WebAuthn Registration Challenge
@@ -2890,6 +3307,12 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         if password and len(password) < 6:
             return error_response("Password must be at least 6 characters long.", 400)
 
+        ts_ok, ts_err, ts_status = verify_turnstile_token(
+            _extract_turnstile_token(body), remote_ip=client_ip, expected_action="signup"
+        )
+        if not ts_ok:
+            return error_response(ts_err, ts_status)
+
         if (
             not is_demo_seed_enabled()
             and email.lower() in DEMO_PERSONA_EMAILS
@@ -2989,6 +3412,15 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             return error_response("Email and password are required.")
         if body.get("age_confirmed") is False:
             return error_response("You must confirm that you are at least 13 years old to create an account.", 400)
+
+        # When OTP verification is required, Turnstile was already verified before issuing the OTP.
+        # If OTP is bypassed (non-OTP signup), enforce Turnstile here so bots cannot bypass it.
+        if not require_otp:
+            ts_ok, ts_err, ts_status = verify_turnstile_token(
+                _extract_turnstile_token(body), remote_ip=client_ip, expected_action="signup"
+            )
+            if not ts_ok:
+                return error_response(ts_err, ts_status)
 
         if (
             not is_demo_seed_enabled()
@@ -3323,6 +3755,12 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         email_in = str(body.get("email") or "").strip()
         if not email_in:
             return error_response("Please enter your account email address.", 400)
+
+        ts_ok, ts_err, ts_status = verify_turnstile_token(
+            _extract_turnstile_token(body), remote_ip=client_ip, expected_action="forgot_password"
+        )
+        if not ts_ok:
+            return error_response(ts_err, ts_status)
 
         conn = get_db()
         cursor = conn.cursor()
@@ -3911,6 +4349,10 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             "verified_hours": verified_hours_val if (show_badge or is_self_profile) else 0.0,
             "verified_count": verified_cnt_val if (show_badge or is_self_profile) else 0,
         }
+        block_status = {"blocked_by_me": False, "blocked_me": False}
+        if user and user["id"] != target_id:
+            b_me, b_other = _get_block_state(cursor, user["id"], target_id)
+            block_status = {"blocked_by_me": b_me, "blocked_me": b_other}
         conn.close()
 
         uid = user["id"] if user else None
@@ -3926,6 +4368,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             "stats": stats_data,
             "volunteer_profile": volunteer_profile,
             "service_hours_summary": service_hours_summary,
+            "block_status": block_status,
             "history": enriched_history,
             "authored_posts": authored_posts,
             "given_kudos": given_kudos,
@@ -6065,8 +6508,16 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         notifs = [dict(r) for r in cursor.fetchall()]
         cursor.execute("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0", (user["id"],))
         unread_count = cursor.fetchone()[0]
+        dm_summary = _get_dm_unread_summary(cursor, user["id"])
         conn.close()
-        return json_response({"success": True, "notifications": notifs, "unread_count": unread_count})
+        return json_response({
+            "success": True,
+            "notifications": notifs,
+            "unread_count": unread_count,
+            "dm_unread_count": dm_summary["total_badge"],
+            "dm_unread_messages": dm_summary["unread_messages"],
+            "dm_pending_requests": dm_summary["pending_requests"],
+        })
 
     if path_only == "/api/notifications/read" and method == "POST":
         if not user:
@@ -6217,6 +6668,9 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         if target_type == "VOLUNTEER_REQUEST" and info["recipient_id"] != user["id"]:
             conn.close()
             return error_response("Only the person who received this request can report it.", 403)
+        if target_type == "DM" and info["recipient_id"] != user["id"]:
+            conn.close()
+            return error_response("Only the recipient of a direct message can report it.", 403)
 
         cursor.execute(
             "SELECT id FROM content_reports WHERE reporter_id = ? AND target_type = ? AND target_id = ? AND status = 'PENDING'",
@@ -6328,6 +6782,8 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                 cursor.execute("UPDATE volunteer_profiles SET is_active = 0 WHERE user_id = ?", (tid,))
             elif ttype == "VOLUNTEER_REQUEST":
                 cursor.execute("DELETE FROM volunteer_connections WHERE id = ?", (tid,))
+            elif ttype == "DM":
+                cursor.execute("DELETE FROM dm_messages WHERE id = ?", (tid,))
 
             if target_author_id:
                 cursor.execute("SELECT username, email FROM users WHERE id = ?", (target_author_id,))
@@ -6416,6 +6872,11 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             sender_email = str(body.get("sender_email") or body.get("email") or "").strip()[:200]
             if not sender_email or "@" not in sender_email or "." not in sender_email.split("@")[-1]:
                 return error_response("Please provide a valid email address so we can reply to you.", 400)
+            ts_ok, ts_err, ts_status = verify_turnstile_token(
+                _extract_turnstile_token(body), remote_ip=client_ip, expected_action="support"
+            )
+            if not ts_ok:
+                return error_response(ts_err, ts_status)
 
         conn = get_db()
         cursor = conn.cursor()
@@ -6770,6 +7231,11 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         conn = get_db()
         cursor = conn.cursor()
+        blocked_by_me, blocked_me = _get_block_state(cursor, user["id"], volunteer_uid)
+        if blocked_by_me or blocked_me:
+            conn.close()
+            return error_response("You cannot connect with this volunteer right now.", 403)
+
         cursor.execute("""
             SELECT vp.user_id, vp.is_active, vp.help_categories, u.username, u.email, u.email_prefs, COALESCE(u.is_banned, 0) as is_banned
             FROM volunteer_profiles vp
@@ -6794,20 +7260,47 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         """, (volunteer_uid, user["id"], help_category, message, preferred_reply))
         conn_id = cursor.lastrowid
 
+        # Automatically link / post into a private in-app DM thread so neither email is ever exposed
+        dm_body_lines = [f"🤝 Volunteer Request ({help_category})", message]
+        if preferred_reply:
+            dm_body_lines.append(f"Preferred timing: {preferred_reply}")
+        dm_ok, dm_res, _dm_status = _create_or_post_dm(
+            conn,
+            cursor,
+            user,
+            volunteer_uid,
+            "\n\n".join(dm_body_lines),
+            base_url,
+            volunteer_connection_id=conn_id,
+            skip_email=True,
+            allow_volunteer_bypass_pending=True,
+        )
+        linked_thread_id = dm_res.get("thread_id") if (dm_ok and isinstance(dm_res, dict)) else None
+        if linked_thread_id:
+            cursor.execute(
+                "UPDATE volunteer_connections SET dm_thread_id = ? WHERE id = ?",
+                (linked_thread_id, conn_id),
+            )
+
         short_msg = message[:70] + ("..." if len(message) > 70 else "")
         create_in_app_notification(
             conn,
             volunteer_uid,
             user["id"],
             "VOLUNTEER_CONNECT",
-            conn_id,
+            linked_thread_id or conn_id,
             f"🤝 @{user['username']} wants to connect about {help_category}: \"{short_msg}\"",
-            "/#/volunteers",
+            f"/#/messages/{linked_thread_id}" if linked_thread_id else "/#/volunteers",
         )
+        v_unsub_url = None
+        should_email_vol = bool(v_row["email"]) and is_email_pref_enabled(v_row["email_prefs"], "direct_messages")
+        if should_email_vol:
+            v_tok = ensure_user_unsubscribe_token(conn, volunteer_uid)
+            v_unsub_url = build_unsubscribe_url(base_url, v_tok, "direct_messages")
         conn.commit()
         conn.close()
 
-        if v_row["email"]:
+        if should_email_vol:
             dispatch_email_template(
                 v_row["email"],
                 build_volunteer_connect_email(
@@ -6817,14 +7310,18 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                     message=message,
                     preferred_reply=preferred_reply,
                     base_url=base_url,
+                    thread_id=linked_thread_id,
+                    unsubscribe_url=v_unsub_url,
                 ),
-                reply_to=user["email"],
+                reply_to=None,
+                unsubscribe_url=v_unsub_url,
             )
 
         return json_response({
             "success": True,
             "connection_id": conn_id,
-            "message": f"Your message was sent to @{v_row['username']}!",
+            "dm_thread_id": linked_thread_id,
+            "message": f"Your private message request was sent to @{v_row['username']}!",
         }, 201)
 
     if path_only.startswith("/api/volunteers/connections/") and path_only.endswith("/respond") and method == "POST":
@@ -6853,7 +7350,7 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         cursor = conn.cursor()
         cursor.execute("""
             SELECT vc.*, vu.username as volunteer_name, vu.email as volunteer_email,
-                   ru.username as requester_name, ru.email as requester_email
+                   ru.username as requester_name, ru.email as requester_email, ru.email_prefs as requester_email_prefs
             FROM volunteer_connections vc
             JOIN users vu ON vc.volunteer_user_id = vu.id
             JOIN users ru ON vc.requester_user_id = ru.id
@@ -6874,21 +7371,44 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             return error_response("Forbidden: Only participants can mark this request completed.", 403)
 
         cursor.execute("UPDATE volunteer_connections SET status = ? WHERE id = ?", (next_status, conn_id))
+        linked_tid = c_row["dm_thread_id"]
+        if linked_tid:
+            if next_status == "ACCEPTED":
+                cursor.execute(
+                    "UPDATE dm_threads SET status = 'ACTIVE' WHERE id = ? AND status = 'PENDING_REQUEST'",
+                    (int(linked_tid),),
+                )
+            elif next_status == "DECLINED":
+                cursor.execute(
+                    "UPDATE dm_threads SET status = 'DECLINED' WHERE id = ? AND status = 'PENDING_REQUEST' AND initiated_by = ?",
+                    (int(linked_tid), int(c_row["requester_user_id"])),
+                )
+
         notify_target_uid = c_row["requester_user_id"] if is_volunteer else c_row["volunteer_user_id"]
         status_verb = "accepted" if next_status == "ACCEPTED" else ("marked completed" if next_status == "COMPLETED" else "updated")
+        notif_dest = f"/#/messages/{int(linked_tid)}" if (linked_tid and next_status == "ACCEPTED") else "/#/volunteers"
         create_in_app_notification(
             conn,
             notify_target_uid,
             user["id"],
             "VOLUNTEER_STATUS",
-            conn_id,
+            linked_tid or conn_id,
             f"🤝 @{user['username']} {status_verb} your volunteer connection ({c_row['help_category']}).",
-            "/#/volunteers",
+            notif_dest,
         )
+        req_unsub_url = None
+        should_email_req = (
+            is_volunteer
+            and bool(c_row["requester_email"])
+            and is_email_pref_enabled(c_row["requester_email_prefs"], "direct_messages")
+        )
+        if should_email_req:
+            r_tok = ensure_user_unsubscribe_token(conn, int(c_row["requester_user_id"]))
+            req_unsub_url = build_unsubscribe_url(base_url, r_tok, "direct_messages")
         conn.commit()
         conn.close()
 
-        if is_volunteer and c_row["requester_email"]:
+        if should_email_req:
             dispatch_email_template(
                 c_row["requester_email"],
                 build_volunteer_connection_status_email(
@@ -6897,15 +7417,447 @@ def _dispatch_api_request(method, path, headers, body_bytes):
                     help_category=c_row["help_category"],
                     status=next_status,
                     base_url=base_url,
+                    thread_id=linked_tid,
+                    unsubscribe_url=req_unsub_url,
                 ),
-                reply_to=c_row["volunteer_email"] if next_status == "ACCEPTED" else None,
+                reply_to=None,
+                unsubscribe_url=req_unsub_url,
             )
 
         return json_response({
             "success": True,
             "connection_id": conn_id,
+            "dm_thread_id": linked_tid,
             "status": next_status,
         })
+
+    # ================== DIRECT MESSAGES (IN-APP 1-ON-1 CHAT) & USER BLOCKING ==================
+    if path_only == "/api/blocks" and method == "GET":
+        if not user:
+            return error_response("Login required", 401)
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT u.id, u.username, u.avatar_url, b.created_at as blocked_at
+            FROM user_blocks b
+            JOIN users u ON b.blocked_id = u.id
+            WHERE b.blocker_id = ?
+            ORDER BY b.created_at DESC
+            """,
+            (user["id"],),
+        )
+        blocked = [dict(r) for r in cursor.fetchall()]
+        conn.close()
+        return json_response({"success": True, "blocked_users": blocked})
+
+    if path_only.startswith("/api/users/") and path_only.endswith("/block") and method in ("POST", "DELETE"):
+        if not user:
+            return error_response("Login required", 401)
+        parts = path_only.split("/")
+        try:
+            target_uid = int(parts[3])
+        except (ValueError, IndexError):
+            return error_response("Invalid user ID", 400)
+        if target_uid == user["id"]:
+            return error_response("You cannot block yourself.", 400)
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, username FROM users WHERE id = ?", (target_uid,))
+        tgt = cursor.fetchone()
+        if not tgt:
+            conn.close()
+            return error_response("User not found.", 404)
+
+        if method == "POST":
+            cursor.execute(
+                "INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?, ?)",
+                (user["id"], target_uid),
+            )
+            conn.commit()
+            conn.close()
+            return json_response({
+                "success": True,
+                "blocked_user_id": target_uid,
+                "blocked_username": tgt["username"],
+                "is_blocked": True,
+                "message": f"Blocked @{tgt['username']}. They can no longer send you direct messages or volunteer requests.",
+            })
+        else:
+            cursor.execute(
+                "DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?",
+                (user["id"], target_uid),
+            )
+            conn.commit()
+            conn.close()
+            return json_response({
+                "success": True,
+                "blocked_user_id": target_uid,
+                "blocked_username": tgt["username"],
+                "is_blocked": False,
+                "message": f"Unblocked @{tgt['username']}.",
+            })
+
+    if path_only.startswith("/api/users/") and path_only.endswith("/unblock") and method == "POST":
+        if not user:
+            return error_response("Login required", 401)
+        parts = path_only.split("/")
+        try:
+            target_uid = int(parts[3])
+        except (ValueError, IndexError):
+            return error_response("Invalid user ID", 400)
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, username FROM users WHERE id = ?", (target_uid,))
+        tgt = cursor.fetchone()
+        cursor.execute("DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?", (user["id"], target_uid))
+        conn.commit()
+        conn.close()
+        return json_response({
+            "success": True,
+            "blocked_user_id": target_uid,
+            "blocked_username": tgt["username"] if tgt else "",
+            "is_blocked": False,
+            "message": f"Unblocked @{tgt['username']}." if tgt else "User unblocked.",
+        })
+
+    if path_only == "/api/messages/unread_count" and method == "GET":
+        if not user:
+            return error_response("Login required", 401)
+        conn = get_db()
+        cursor = conn.cursor()
+        summary = _get_dm_unread_summary(cursor, user["id"])
+        conn.close()
+        return json_response({"success": True, **summary})
+
+    if path_only == "/api/messages/threads" and method == "GET":
+        if not user:
+            return error_response("Login required", 401)
+        uid = int(user["id"])
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT t.*
+            FROM dm_threads t
+            WHERE (t.user_a_id = ? OR t.user_b_id = ?)
+              AND NOT (t.status = 'DECLINED' AND t.initiated_by != ?)
+            ORDER BY t.last_message_at DESC, t.id DESC
+            LIMIT 100
+            """,
+            (uid, uid, uid),
+        )
+        raw_threads = cursor.fetchall()
+        threads_out = []
+        for t in raw_threads:
+            is_a = (int(t["user_a_id"]) == uid)
+            other_uid = int(t["user_b_id"] if is_a else t["user_a_id"])
+            my_last_read = int((t["user_a_last_read_id"] if is_a else t["user_b_last_read_id"]) or 0)
+
+            cursor.execute(
+                "SELECT id, username, avatar_url, bio, COALESCE(is_banned, 0) as is_banned FROM users WHERE id = ?",
+                (other_uid,),
+            )
+            other_row = cursor.fetchone()
+            if not other_row:
+                continue
+
+            blocked_by_me, blocked_me = _get_block_state(cursor, uid, other_uid)
+            cursor.execute(
+                "SELECT id, sender_id, body, created_at FROM dm_messages WHERE thread_id = ? ORDER BY id DESC LIMIT 1",
+                (t["id"],),
+            )
+            last_msg_row = cursor.fetchone()
+            cursor.execute(
+                "SELECT COUNT(*) FROM dm_messages WHERE thread_id = ? AND id > ? AND sender_id != ?",
+                (t["id"], my_last_read, uid),
+            )
+            unread_cnt = 0 if blocked_by_me else int(cursor.fetchone()[0] or 0)
+
+            t_status = str(t["status"] or "ACTIVE").upper()
+            is_incoming_request = (t_status == "PENDING_REQUEST" and int(t["initiated_by"]) != uid)
+            is_outgoing_request = (t_status == "PENDING_REQUEST" and int(t["initiated_by"]) == uid)
+
+            threads_out.append({
+                "id": int(t["id"]),
+                "status": t_status,
+                "initiated_by": int(t["initiated_by"]),
+                "is_incoming_request": is_incoming_request,
+                "is_outgoing_request": is_outgoing_request,
+                "volunteer_connection_id": t["volunteer_connection_id"],
+                "last_message_at": t["last_message_at"],
+                "created_at": t["created_at"],
+                "unread_count": unread_cnt,
+                "is_blocked_by_me": blocked_by_me,
+                "is_blocked_by_other": blocked_me,
+                "other_user": dict(other_row),
+                "last_message": dict(last_msg_row) if last_msg_row else None,
+            })
+
+        summary = _get_dm_unread_summary(cursor, uid)
+        conn.close()
+        return json_response({
+            "success": True,
+            "threads": threads_out,
+            **summary,
+        })
+
+    if path_only == "/api/messages/threads" and method == "POST":
+        if not user:
+            return error_response("Login required to send direct messages", 401)
+        raw_recip_id = body.get("recipient_id")
+        raw_recip_username = str(body.get("recipient_username") or "").strip().lstrip("@")
+        raw_msg_body = body.get("body") if body.get("body") is not None else body.get("message")
+
+        conn = get_db()
+        cursor = conn.cursor()
+        recip_uid = None
+        if raw_recip_id is not None and str(raw_recip_id).strip().isdigit():
+            recip_uid = int(str(raw_recip_id).strip())
+        elif raw_recip_username:
+            cursor.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (raw_recip_username,))
+            u_lookup = cursor.fetchone()
+            if u_lookup:
+                recip_uid = int(u_lookup["id"])
+        if not recip_uid:
+            conn.close()
+            return error_response("Please select a valid recipient.", 400)
+
+        ok, res_or_err, status_code = _create_or_post_dm(
+            conn, cursor, user, recip_uid, raw_msg_body, base_url
+        )
+        conn.close()
+        if not ok:
+            return error_response(res_or_err, status_code)
+        return json_response({"success": True, **res_or_err}, status_code)
+
+    if path_only.startswith("/api/messages/threads/") and method == "GET":
+        if not user:
+            return error_response("Login required", 401)
+        parts = path_only.split("/")
+        if len(parts) != 5 or not parts[4].isdigit():
+            return error_response("Invalid thread ID", 400)
+        thread_id = int(parts[4])
+        uid = int(user["id"])
+        after_id = 0
+        raw_after = (query.get("after_id") or ["0"])[0]
+        if str(raw_after).isdigit():
+            after_id = int(raw_after)
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM dm_threads WHERE id = ?", (thread_id,))
+        t_row = cursor.fetchone()
+        if not t_row:
+            conn.close()
+            return error_response("Conversation not found.", 404)
+        if uid not in (int(t_row["user_a_id"]), int(t_row["user_b_id"])):
+            conn.close()
+            return error_response("Forbidden: You are not a participant in this conversation.", 403)
+
+        is_a = (uid == int(t_row["user_a_id"]))
+        other_uid = int(t_row["user_b_id"] if is_a else t_row["user_a_id"])
+        cursor.execute(
+            "SELECT id, username, avatar_url, bio, COALESCE(is_banned, 0) as is_banned FROM users WHERE id = ?",
+            (other_uid,),
+        )
+        other_row = cursor.fetchone()
+        blocked_by_me, blocked_me = _get_block_state(cursor, uid, other_uid)
+
+        if after_id > 0:
+            cursor.execute(
+                """
+                SELECT m.id, m.thread_id, m.sender_id, m.body, m.created_at,
+                       u.username as sender_name, u.avatar_url as sender_avatar
+                FROM dm_messages m
+                JOIN users u ON m.sender_id = u.id
+                WHERE m.thread_id = ? AND m.id > ?
+                ORDER BY m.id ASC
+                LIMIT 200
+                """,
+                (thread_id, after_id),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT * FROM (
+                    SELECT m.id, m.thread_id, m.sender_id, m.body, m.created_at,
+                           u.username as sender_name, u.avatar_url as sender_avatar
+                    FROM dm_messages m
+                    JOIN users u ON m.sender_id = u.id
+                    WHERE m.thread_id = ?
+                    ORDER BY m.id DESC
+                    LIMIT 200
+                ) sub ORDER BY id ASC
+                """,
+                (thread_id,),
+            )
+        messages = [dict(r) for r in cursor.fetchall()]
+
+        # Mark thread as read and reset email coalescing timestamp for this participant
+        cursor.execute("SELECT MAX(id) FROM dm_messages WHERE thread_id = ?", (thread_id,))
+        max_msg_id = int(cursor.fetchone()[0] or 0)
+        read_col = "user_a_last_read_id" if is_a else "user_b_last_read_id"
+        email_col = "user_a_last_emailed_at" if is_a else "user_b_last_emailed_at"
+        cursor.execute(
+            f"UPDATE dm_threads SET {read_col} = MAX(COALESCE({read_col}, 0), ?), {email_col} = NULL WHERE id = ?",
+            (max_msg_id, thread_id),
+        )
+        cursor.execute(
+            "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND target_id = ? AND notif_type IN ('DM_MESSAGE', 'DM_REQUEST', 'DM_ACCEPTED', 'VOLUNTEER_CONNECT', 'VOLUNTEER_STATUS')",
+            (uid, thread_id),
+        )
+        conn.commit()
+
+        vc_info = None
+        if t_row["volunteer_connection_id"]:
+            cursor.execute(
+                "SELECT id, help_category, status, volunteer_user_id, requester_user_id FROM volunteer_connections WHERE id = ?",
+                (int(t_row["volunteer_connection_id"]),),
+            )
+            vc_row = cursor.fetchone()
+            if vc_row:
+                vc_info = dict(vc_row)
+
+        t_status = str(t_row["status"] or "ACTIVE").upper()
+        is_incoming_request = (t_status == "PENDING_REQUEST" and int(t_row["initiated_by"]) != uid)
+        is_outgoing_request = (t_status == "PENDING_REQUEST" and int(t_row["initiated_by"]) == uid)
+        can_send = (
+            not blocked_by_me
+            and not blocked_me
+            and bool(other_row and int(other_row["is_banned"] or 0) == 0)
+            and not (t_status == "PENDING_REQUEST" and int(t_row["initiated_by"]) == uid)
+            and not (t_status == "DECLINED" and int(t_row["initiated_by"]) == uid)
+        )
+        conn.close()
+        return json_response({
+            "success": True,
+            "thread": {
+                "id": int(t_row["id"]),
+                "status": t_status,
+                "initiated_by": int(t_row["initiated_by"]),
+                "is_incoming_request": is_incoming_request,
+                "is_outgoing_request": is_outgoing_request,
+                "volunteer_connection": vc_info,
+                "is_blocked_by_me": blocked_by_me,
+                "is_blocked_by_other": blocked_me,
+                "can_send": can_send,
+                "other_user": dict(other_row) if other_row else None,
+            },
+            "messages": messages,
+        })
+
+    if path_only.startswith("/api/messages/threads/") and path_only.endswith("/messages") and method == "POST":
+        if not user:
+            return error_response("Login required", 401)
+        parts = path_only.split("/")
+        if len(parts) != 6 or not parts[4].isdigit():
+            return error_response("Invalid thread ID", 400)
+        thread_id = int(parts[4])
+        uid = int(user["id"])
+        raw_msg_body = body.get("body") if body.get("body") is not None else body.get("message")
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT user_a_id, user_b_id FROM dm_threads WHERE id = ?", (thread_id,))
+        t_row = cursor.fetchone()
+        if not t_row:
+            conn.close()
+            return error_response("Conversation not found.", 404)
+        if uid not in (int(t_row["user_a_id"]), int(t_row["user_b_id"])):
+            conn.close()
+            return error_response("Forbidden: You are not a participant in this conversation.", 403)
+
+        other_uid = int(t_row["user_b_id"] if uid == int(t_row["user_a_id"]) else t_row["user_a_id"])
+        ok, res_or_err, status_code = _create_or_post_dm(
+            conn, cursor, user, other_uid, raw_msg_body, base_url
+        )
+        conn.close()
+        if not ok:
+            return error_response(res_or_err, status_code)
+        return json_response({"success": True, **res_or_err}, status_code)
+
+    if path_only.startswith("/api/messages/threads/") and path_only.endswith("/respond") and method == "POST":
+        if not user:
+            return error_response("Login required", 401)
+        parts = path_only.split("/")
+        if len(parts) != 6 or not parts[4].isdigit():
+            return error_response("Invalid thread ID", 400)
+        thread_id = int(parts[4])
+        uid = int(user["id"])
+        action = str(body.get("action") or "").strip().upper()
+        if action not in ("ACCEPT", "DECLINE"):
+            return error_response("Action must be accept or decline.", 400)
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM dm_threads WHERE id = ?", (thread_id,))
+        t_row = cursor.fetchone()
+        if not t_row:
+            conn.close()
+            return error_response("Conversation not found.", 404)
+        if uid not in (int(t_row["user_a_id"]), int(t_row["user_b_id"])):
+            conn.close()
+            return error_response("Forbidden: You are not a participant in this conversation.", 403)
+        if int(t_row["initiated_by"]) == uid:
+            conn.close()
+            return error_response("Only the recipient of a message request can accept or decline it.", 403)
+
+        new_status = "ACTIVE" if action == "ACCEPT" else "DECLINED"
+        cursor.execute("UPDATE dm_threads SET status = ? WHERE id = ?", (new_status, thread_id))
+        if t_row["volunteer_connection_id"]:
+            vc_next = "ACCEPTED" if action == "ACCEPT" else "DECLINED"
+            cursor.execute(
+                "UPDATE volunteer_connections SET status = ? WHERE id = ? AND status = 'PENDING'",
+                (vc_next, int(t_row["volunteer_connection_id"])),
+            )
+        if action == "ACCEPT":
+            create_in_app_notification(
+                conn,
+                int(t_row["initiated_by"]),
+                uid,
+                "DM_ACCEPTED",
+                thread_id,
+                f"💬 @{user['username']} accepted your message request.",
+                f"/#/messages/{thread_id}",
+            )
+        conn.commit()
+        conn.close()
+        return json_response({
+            "success": True,
+            "thread_id": thread_id,
+            "status": new_status,
+            "message": "Message request accepted! You can now chat freely." if action == "ACCEPT" else "Message request declined.",
+        })
+
+    if path_only.startswith("/api/messages/threads/") and path_only.endswith("/read") and method == "POST":
+        if not user:
+            return error_response("Login required", 401)
+        parts = path_only.split("/")
+        if len(parts) != 6 or not parts[4].isdigit():
+            return error_response("Invalid thread ID", 400)
+        thread_id = int(parts[4])
+        uid = int(user["id"])
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT user_a_id, user_b_id FROM dm_threads WHERE id = ?", (thread_id,))
+        t_row = cursor.fetchone()
+        if not t_row or uid not in (int(t_row["user_a_id"]), int(t_row["user_b_id"])):
+            conn.close()
+            return error_response("Conversation not found.", 404)
+        is_a = (uid == int(t_row["user_a_id"]))
+        cursor.execute("SELECT MAX(id) FROM dm_messages WHERE thread_id = ?", (thread_id,))
+        max_msg_id = int(cursor.fetchone()[0] or 0)
+        read_col = "user_a_last_read_id" if is_a else "user_b_last_read_id"
+        email_col = "user_a_last_emailed_at" if is_a else "user_b_last_emailed_at"
+        cursor.execute(
+            f"UPDATE dm_threads SET {read_col} = MAX(COALESCE({read_col}, 0), ?), {email_col} = NULL WHERE id = ?",
+            (max_msg_id, thread_id),
+        )
+        conn.commit()
+        conn.close()
+        return json_response({"success": True, "thread_id": thread_id, "last_read_id": max_msg_id})
 
     # ================== SERVICE HOURS LOGGING, VERIFICATION & COUNSELOR TRANSCRIPT ==================
     def _build_service_hours_summary(entries_list):

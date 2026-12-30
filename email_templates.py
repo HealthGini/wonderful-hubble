@@ -62,6 +62,7 @@ DEFAULT_EMAIL_PREFS = {
     "space_updates": True,
     "chat_mentions": True,
     "chat_activity": False,
+    "direct_messages": True,
     "digest": True,
 }
 
@@ -1426,18 +1427,23 @@ def build_volunteer_connect_email(
     message: str,
     preferred_reply: str = "",
     base_url: str = "http://localhost:8080",
+    thread_id: int = None,
+    unsubscribe_url: str = None,
 ) -> dict:
     clean_base = (base_url or "http://localhost:8080").rstrip("/")
-    vol_url = f"{clean_base}/#/volunteers"
+    target_url = f"{clean_base}/#/messages/{int(thread_id)}" if thread_id else f"{clean_base}/#/volunteers"
     cat_label = (help_category or "Community Support").strip()
-    reply_note = f"Preferred follow-up: {preferred_reply.strip()}" if (preferred_reply or "").strip() else "Reply directly to this email or respond from your Volunteers page."
+    reply_note = (
+        f"Preferred timing: {preferred_reply.strip()} • Reply privately inside GoodDeeds Messages — personal email addresses are never shared."
+        if (preferred_reply or "").strip()
+        else "Reply privately inside GoodDeeds Messages — personal email addresses are never shared."
+    )
     subject = f"New volunteer connection request from @{requester_username} ({cat_label})"
     text_body = (
         f"Hello {volunteer_username},\n\n"
-        f"@{requester_username} saw your volunteer listing on GoodDeeds Community and reached out for help with {cat_label}:\n\n"
-        f"\"{message}\"\n\n"
+        f"@{requester_username} saw your volunteer listing on GoodDeeds.space and sent a connection request for {cat_label}.\n\n"
         f"{reply_note}\n\n"
-        f"Manage your volunteer requests:\n{vol_url}"
+        f"Read & respond inside GoodDeeds:\n{target_url}"
     )
     html_body = render_branded_email(
         badge_text="Volunteer Connect",
@@ -1445,18 +1451,18 @@ def build_volunteer_connect_email(
         heading=f"@{requester_username} Would Like to Connect",
         greeting=f"Hello {volunteer_username},",
         intro_paragraphs=[
-            f"@{requester_username} found your listing in the GoodDeeds Community Volunteer Directory and reached out regarding {cat_label}.",
+            f"@{requester_username} found your listing in the GoodDeeds.space Volunteer Directory and sent a connection request regarding {cat_label}.",
+            "Open your private GoodDeeds inbox to read their message and accept, decline, or reply directly in-app.",
         ],
-        quote_block=message,
-        quote_caption=f"Topic: {cat_label} • From @{requester_username}",
-        cta_label="Open Volunteer Requests →",
-        cta_url=vol_url,
+        cta_label="Open Message in GoodDeeds →",
+        cta_url=target_url,
         secondary_note=reply_note,
+        unsubscribe_url=unsubscribe_url,
         base_url=clean_base,
     )
     return {
         "template_key": "volunteer_connect",
-        "category": "community",
+        "category": "direct_messages",
         "subject": subject,
         "text_body": text_body,
         "html_body": html_body,
@@ -1469,22 +1475,30 @@ def build_volunteer_connection_status_email(
     help_category: str,
     status: str,
     base_url: str = "http://localhost:8080",
+    thread_id: int = None,
+    unsubscribe_url: str = None,
 ) -> dict:
     clean_base = (base_url or "http://localhost:8080").rstrip("/")
     vol_url = f"{clean_base}/#/volunteers"
     status_u = str(status or "ACCEPTED").upper()
     cat_label = (help_category or "Community Support").strip()
     if status_u == "ACCEPTED":
+        target_url = f"{clean_base}/#/messages/{int(thread_id)}" if thread_id else vol_url
+        cta_label = "Open Private Chat on GoodDeeds →" if thread_id else "Open Volunteer Directory →"
         subject = f"@{volunteer_username} accepted your volunteer request ({cat_label})"
         heading = f"@{volunteer_username} Is Ready to Help!"
-        intro = [f"Great news — @{volunteer_username} accepted your volunteer request for {cat_label} on GoodDeeds Community."]
-        note = "You can reply directly to this email to coordinate next steps, or visit your Volunteers page."
+        intro = [f"Great news — @{volunteer_username} accepted your volunteer request for {cat_label} on GoodDeeds.space."]
+        note = "Continue your conversation privately inside GoodDeeds Messages — personal email addresses are never shared."
     elif status_u == "COMPLETED":
+        target_url = vol_url
+        cta_label = "Open Volunteer Directory →"
         subject = f"Volunteer connection with @{volunteer_username} marked completed"
         heading = "Volunteer Connection Completed"
         intro = [f"Your volunteer connection with @{volunteer_username} for {cat_label} has been marked completed. Consider sending them a quick public Kudos!"]
         note = "Every public Kudos celebrates everyday kindness and encourages more neighbors to volunteer."
     else:
+        target_url = vol_url
+        cta_label = "Open Volunteer Directory →"
         subject = f"Update on your volunteer request to @{volunteer_username}"
         heading = "Volunteer Request Update"
         intro = [f"@{volunteer_username} isn't able to take on this {cat_label} request right now, but other community volunteers are ready to help."]
@@ -1493,7 +1507,7 @@ def build_volunteer_connection_status_email(
     text_body = (
         f"Hello {requester_username},\n\n"
         + "\n".join(intro)
-        + f"\n\n{note}\n\nOpen Volunteer Directory:\n{vol_url}"
+        + f"\n\n{note}\n\nOpen GoodDeeds:\n{target_url}"
     )
     html_body = render_branded_email(
         badge_text="Volunteer Update",
@@ -1501,14 +1515,76 @@ def build_volunteer_connection_status_email(
         heading=heading,
         greeting=f"Hello {requester_username},",
         intro_paragraphs=intro,
-        cta_label="Open Volunteer Directory →",
-        cta_url=vol_url,
+        cta_label=cta_label,
+        cta_url=target_url,
         secondary_note=note,
+        unsubscribe_url=unsubscribe_url,
         base_url=clean_base,
     )
     return {
         "template_key": "volunteer_connection_status",
-        "category": "community",
+        "category": "direct_messages",
+        "subject": subject,
+        "text_body": text_body,
+        "html_body": html_body,
+    }
+
+
+def build_direct_message_email(
+    recipient_username: str,
+    sender_username: str,
+    thread_id: int,
+    is_request: bool = False,
+    unsubscribe_url: str = None,
+    base_url: str = "http://localhost:8080",
+) -> dict:
+    """
+    Privacy-first DM notification email: notifies the recipient of a new direct message
+    or message request without leaking message text or personal email addresses.
+    """
+    clean_base = (base_url or "http://localhost:8080").rstrip("/")
+    msg_url = f"{clean_base}/#/messages/{int(thread_id)}"
+    if is_request:
+        subject = f"New message request from @{sender_username} on GoodDeeds Community"
+        badge = "Message Request"
+        heading = f"@{sender_username} Sent You a Message Request"
+        intro = [
+            f"@{sender_username} would like to start a private conversation with you on GoodDeeds Community.",
+            "You can read their note and choose to Accept, Decline, or Block directly from your private inbox.",
+        ]
+        cta_label = "Review Message Request →"
+    else:
+        subject = f"New direct message from @{sender_username} on GoodDeeds Community"
+        badge = "Direct Message"
+        heading = f"New Message from @{sender_username}"
+        intro = [
+            f"@{sender_username} sent you a new direct message on GoodDeeds Community.",
+        ]
+        cta_label = "Read & Reply on GoodDeeds →"
+
+    privacy_note = (
+        "For your privacy, message contents stay inside GoodDeeds Community and personal email addresses are never shared."
+    )
+    text_body = (
+        f"Hello {recipient_username},\n\n"
+        + "\n\n".join(intro)
+        + f"\n\n{privacy_note}\n\n{cta_label}\n{msg_url}"
+    )
+    html_body = render_branded_email(
+        badge_text=badge,
+        accent_theme="teal",
+        heading=heading,
+        greeting=f"Hello {recipient_username},",
+        intro_paragraphs=intro,
+        cta_label=cta_label,
+        cta_url=msg_url,
+        secondary_note=privacy_note,
+        unsubscribe_url=unsubscribe_url,
+        base_url=clean_base,
+    )
+    return {
+        "template_key": "direct_message",
+        "category": "direct_messages",
         "subject": subject,
         "text_body": text_body,
         "html_body": html_body,
@@ -1700,6 +1776,7 @@ def get_all_template_previews(base_url: str = "http://localhost:8080", unsubscri
         ("3. Community Activity", "Space Chat Direct @Mention", build_space_chat_email("Elena_Wellness", "Maya_Lin", 1, "NAMI", "Hey @Elena_Wellness, can we share the peer-listening handout before Saturday's circle?", "mention", sample_unsub, clean_base)),
         ("3. Community Activity", "Space Chat Member Broadcast", build_space_chat_email("Arthur_74", "Marcus_Oak", 2, "Youth STEM & Mentorship", "Heads up everyone: Saturday robotics workshop is moving indoors to Library Room B due to rain!", "broadcast", sample_unsub, clean_base)),
         ("3. Community Activity", "Space Chat Opt-In Activity (6h Cooldown)", build_space_chat_email("Maya_Lin", "Elena_Wellness", 1, "NAMI", "Good morning neighbors! Just shared coffee & grounding notes in the chat.", "activity", sample_unsub, clean_base)),
+        ("3. Community Activity", "Direct Message Notification (Privacy-First)", build_direct_message_email("Maya_Lin", "Marcus_Oak", 1, is_request=False, unsubscribe_url=sample_unsub, base_url=clean_base)),
         ("3. Community Activity", "Weekly Joined Spaces Digest", build_weekly_digest_email("Maya_Lin", ["NAMI", "Neighborhood Mutual Aid"], ["🌟 4 new Kudos celebrated across your Spaces", "📅 Community Event: Saturday Food Pantry Restock (Nov 14 • 10:00 AM)", "📚 New Resource: Free Legal & Estate Planning Clinic Guide"], sample_unsub, clean_base)),
         ("4. Space Governance", "Promoted to Space Admin", build_space_role_updated_email("Elena_Wellness", 1, "NAMI", True, "Maya_Lin", clean_base)),
         ("4. Space Governance", "Removed from Space Notice", build_space_member_removed_email("Sample_User", "Neighborhood Mutual Aid", False, "Repeated off-topic commercial promotions", clean_base)),
