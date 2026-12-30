@@ -2616,7 +2616,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
               <div class="text-xs text-slate-600 font-medium pt-0.5 flex flex-wrap items-center gap-x-2">
                 <span>⏱️ ${renderFormattedTimeTag(item.created_at)}</span>
                 <span aria-hidden="true">•</span>
-                <a href="${itemLink}" class="gd-meta-link text-slate-600 hover:text-amber-800 hover:underline transition font-semibold">Direct Share Link ↗</a>
+                <button type="button" onclick="copyItemShareLink('${itemLink}')" class="gd-meta-link text-slate-600 hover:text-amber-800 hover:underline transition font-semibold inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0">🔗 Copy link</button>
               </div>
               ${postedInSpacesHtml}
             </div>
@@ -2632,7 +2632,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
               <div class="text-xs text-slate-600 font-medium pt-0.5 flex flex-wrap items-center gap-x-2">
                 <span>⏱️ ${renderFormattedTimeTag(item.created_at)}</span>
                 <span aria-hidden="true">•</span>
-                <a href="${itemLink}" class="gd-meta-link text-slate-600 hover:text-indigo-700 hover:underline transition font-semibold">Direct Share Link ↗</a>
+                <button type="button" onclick="copyItemShareLink('${itemLink}')" class="gd-meta-link text-slate-600 hover:text-indigo-700 hover:underline transition font-semibold inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0">🔗 Copy link</button>
               </div>
               ${postedInSpacesHtml}
             </div>
@@ -2934,6 +2934,7 @@ async function loadFeed(isLoadMore = false, isReload = false) {
   }
   syncMobileFiltersBadge("feed");
   checkPendingInvitations();
+  if (!isLoadMore) loadOnboardingChecklist();
   const container = document.getElementById("feed-items-container");
   const loadMoreContainer = document.getElementById("feed-load-more-container");
   if (!container) return;
@@ -10006,7 +10007,7 @@ function renderVolunteersGrid(list) {
   if (!list || list.length === 0) {
     const searchVal = (document.getElementById("volunteer-search-input") && document.getElementById("volunteer-search-input").value.trim()) || "";
     const spaceVal = (document.getElementById("volunteer-space-select") && document.getElementById("volunteer-space-select").value) || "";
-    const hasActiveFilter = Boolean(searchVal || spaceVal || volunteerCategoryFilter || (volunteerModeFilter && volunteerModeFilter !== "all"));
+    const hasActiveFilter = Boolean(searchVal || spaceVal || (volunteerActiveCategory && volunteerActiveCategory !== "All") || (volunteerActiveMode && volunteerActiveMode !== "all"));
     grid.innerHTML = hasActiveFilter ? `
       <div class="col-span-full gd-surface-card p-10 text-center space-y-3">
         <div class="text-4xl">🤝</div>
@@ -12311,6 +12312,147 @@ async function handleNewDmSubmit(event) {
   }
 }
 window.handleNewDmSubmit = handleNewDmSubmit;
+
+/* ================= COPY LINK & FIRST-RUN ONBOARDING CHECKLIST ================= */
+
+function copyItemShareLink(relativeLink) {
+  const rel = String(relativeLink || "/#/feed");
+  const fullUrl = rel.startsWith("http") ? rel : `${window.location.origin}${rel.startsWith("/") ? rel : "/" + rel}`;
+  const fallbackCopy = () => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = fullUrl;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      showToast("🔗 Link copied to clipboard!");
+    } catch (_) {
+      window.location.hash = rel.replace(/^\/#/, "#");
+    }
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(fullUrl).then(
+      () => showToast("🔗 Link copied to clipboard!"),
+      () => fallbackCopy()
+    );
+  } else {
+    fallbackCopy();
+  }
+}
+window.copyItemShareLink = copyItemShareLink;
+
+function _getOnboardingDismissKey() {
+  return currentUser ? `gd_onboarding_dismissed_${currentUser.id}` : "";
+}
+
+function dismissOnboardingChecklist() {
+  const key = _getOnboardingDismissKey();
+  if (key) {
+    try { localStorage.setItem(key, "1"); } catch (_) {}
+  }
+  const card = document.getElementById("onboarding-checklist-card");
+  if (card) {
+    card.classList.add("hidden");
+    card.innerHTML = "";
+  }
+}
+window.dismissOnboardingChecklist = dismissOnboardingChecklist;
+
+async function loadOnboardingChecklist() {
+  const card = document.getElementById("onboarding-checklist-card");
+  if (!card) return;
+  if (!currentUser) {
+    card.classList.add("hidden");
+    card.innerHTML = "";
+    return;
+  }
+  const key = _getOnboardingDismissKey();
+  try {
+    if (key && localStorage.getItem(key) === "1") {
+      card.classList.add("hidden");
+      return;
+    }
+  } catch (_) {}
+
+  try {
+    const data = await apiFetch("/onboarding/status");
+    if (!data || !data.steps || data.all_done) {
+      card.classList.add("hidden");
+      card.innerHTML = "";
+      return;
+    }
+    const st = data.steps;
+    const items = [
+      {
+        done: Boolean(st.customize_profile),
+        title: data.is_generic_handle ? `Pick your display name & photo` : "Personalize your profile",
+        sub: data.is_generic_handle ? `Currently @${currentUser.username} — choose any name you like.` : "Username & bio look great!",
+        action: "openEditProfileModal()",
+        cta: "Edit Profile"
+      },
+      {
+        done: Boolean(st.join_space),
+        title: "Join a Community Space",
+        sub: "Connect with neighbors around causes you care about.",
+        action: "navigateTo('/groups')",
+        cta: "Browse Spaces"
+      },
+      {
+        done: Boolean(st.give_kudos),
+        title: "Give one Public Kudos",
+        sub: "Celebrate someone who brightened your day.",
+        action: "openModal('modal-kudos')",
+        cta: "Give Kudos"
+      },
+      {
+        done: Boolean(st.volunteer_listing),
+        title: "List how you can help",
+        sub: "Optional — share a skill or lend a hand when you can.",
+        action: "openVolunteerProfileModal()",
+        cta: "List Skills"
+      }
+    ];
+    const doneCnt = Number(data.completed_count || 0);
+    const totalCnt = Number(data.total_steps || items.length);
+    const pct = Math.round((doneCnt / Math.max(1, totalCnt)) * 100);
+
+    card.classList.remove("hidden");
+    card.innerHTML = `
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-teal-700 text-white">Welcome to GoodDeeds</span>
+            <span class="text-xs font-extrabold text-teal-900">${doneCnt} of ${totalCnt} completed</span>
+          </div>
+          <h2 class="text-lg sm:text-xl font-black text-stone-900">Get started in a few quick steps</h2>
+        </div>
+        <button type="button" id="btn-dismiss-onboarding" onclick="dismissOnboardingChecklist()" class="px-3 py-1 rounded-full text-xs font-bold text-stone-600 hover:text-stone-900 hover:bg-stone-200/70 transition" aria-label="Dismiss getting started checklist">Dismiss ✕</button>
+      </div>
+      <div class="w-full h-2 rounded-full bg-stone-200/80 overflow-hidden" aria-hidden="true">
+        <div class="h-full rounded-full bg-gradient-to-r from-teal-600 to-emerald-500 transition-all duration-300" style="width:${pct}%"></div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        ${items.map(it => `
+          <div class="p-3.5 rounded-2xl border ${it.done ? "bg-emerald-50/70 border-emerald-200" : "bg-white border-stone-200/90"} flex flex-col justify-between gap-2.5">
+            <div class="flex items-start gap-2.5">
+              <span class="text-base shrink-0 mt-0.5" aria-hidden="true">${it.done ? "✅" : "⭕"}</span>
+              <div class="min-w-0 space-y-0.5">
+                <div class="text-sm font-extrabold ${it.done ? "text-emerald-950 line-through decoration-emerald-600/50" : "text-stone-900"}">${escapeHtml(it.title)}</div>
+                <p class="text-xs font-medium text-stone-600 leading-snug">${escapeHtml(it.sub)}</p>
+              </div>
+            </div>
+            ${it.done ? "" : `<button type="button" onclick="${it.action}" class="self-start px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs transition">${escapeHtml(it.cta)} →</button>`}
+          </div>
+        `).join("")}
+      </div>
+    `;
+  } catch (_) {}
+}
+window.loadOnboardingChecklist = loadOnboardingChecklist;
 
 
 

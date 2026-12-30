@@ -826,17 +826,38 @@ def verify_turnstile_token(token: str, remote_ip: str = "", expected_action: str
     return True, None, 200
 
 
+MIN_PASSWORD_LENGTH = 8
+
+
+def _parse_valid_ip(raw_ip: str) -> str:
+    s = str(raw_ip or "").strip()
+    if not s:
+        return ""
+    try:
+        return str(ipaddress.ip_address(s))
+    except ValueError:
+        return ""
+
+
 def get_client_ip(headers):
     """
     Extracts client IP address defensively:
     - Uses verified TCP peer IP (X-GoodDeeds-Peer-IP) when present.
-    - Only trusts X-Forwarded-For / X-Real-IP when arriving from a verified private/loopback reverse proxy,
-      selecting the rightmost proxy-appended IP rather than spoofable leftmost entries.
+    - Only trusts proxy headers when arriving from a verified private/loopback reverse proxy.
+    - When TRUST_CLOUDFLARE_IP=1 is enabled in production (Cloudflare -> Render), prefers a
+      valid CF-Connecting-IP / True-Client-IP so visitors do not share Cloudflare edge IPs.
+    - Otherwise selects the rightmost proxy-appended X-Forwarded-For entry (never spoofable leftmost).
     """
     if hasattr(headers, "get"):
         peer_ip = (headers.get("X-GoodDeeds-Peer-IP") or headers.get("x-gooddeeds-peer-ip") or "").strip()
         is_proxied = _is_trusted_proxy_ip(peer_ip)
         if is_proxied:
+            trust_cf = (os.environ.get("TRUST_CLOUDFLARE_IP") or "").strip().lower() in ("1", "true", "yes")
+            if trust_cf:
+                for cf_hdr in ("CF-Connecting-IP", "cf-connecting-ip", "True-Client-IP", "true-client-ip"):
+                    cf_val = _parse_valid_ip(headers.get(cf_hdr) or "")
+                    if cf_val:
+                        return cf_val
             xff = headers.get("X-Forwarded-For") or headers.get("x-forwarded-for")
             if xff:
                 parts = [p.strip() for p in str(xff).split(",") if p.strip()]
@@ -943,29 +964,27 @@ def _should_grant_site_admin_on_registration(cursor, email: str) -> int:
 
 
 def _derive_username_base_from_email(email: str) -> str:
-    """Derives a clean, readable starter handle from an email address local part."""
-    local_part = str(email or "").split("@")[0].strip()
-    raw_clean = re.sub(r"[^a-zA-Z0-9_]+", "_", local_part).strip("_")
-    if not raw_clean:
-        return "Member"
-    parts = [p[:1].upper() + p[1:] if p else "" for p in raw_clean.split("_")]
-    base = "_".join(p for p in parts if p)[:28] or "Member"
-    if len(base) < 2:
-        base = f"{base}_member"
-    return base
+    """
+    Returns a neutral starter handle. Deliberately avoids using the email local part:
+    usernames are public, and members frequently sign up with firstname.lastname@work addresses.
+    """
+    return "Neighbor"
 
 
 def _generate_unique_username_from_email(cursor, email: str) -> str:
-    """Generates a unique case-insensitive starter username from an email address."""
+    """Generates a unique case-insensitive neutral starter username (Neighbor_XXXX)."""
     base = _derive_username_base_from_email(email)
-    candidate = base
-    counter = 2
-    while True:
+    for _ in range(50):
+        candidate = f"{base}_{secrets.randbelow(9000) + 1000}"
         cursor.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)", (candidate,))
         if not cursor.fetchone():
             return candidate
-        suffix = f"_{counter}"
-        candidate = f"{base[:max(1, 32 - len(suffix))]}{suffix}"
+    counter = 10000
+    while True:
+        candidate = f"{base}_{counter}"
+        cursor.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)", (candidate,))
+        if not cursor.fetchone():
+            return candidate
         counter += 1
 
 
@@ -3304,8 +3323,8 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         if not email or "@" not in email or "." not in email.split("@")[-1]:
             return error_response("Please enter a valid email address.", 400)
-        if password and len(password) < 6:
-            return error_response("Password must be at least 6 characters long.", 400)
+        if password and len(password) < MIN_PASSWORD_LENGTH:
+            return error_response(f"Password must be at least {MIN_PASSWORD_LENGTH} characters long.", 400)
 
         ts_ok, ts_err, ts_status = verify_turnstile_token(
             _extract_turnstile_token(body), remote_ip=client_ip, expected_action="signup"
@@ -3410,6 +3429,8 @@ def _dispatch_api_request(method, path, headers, body_bytes):
 
         if not email or not password:
             return error_response("Email and password are required.")
+        if len(password) < MIN_PASSWORD_LENGTH:
+            return error_response(f"Password must be at least {MIN_PASSWORD_LENGTH} characters long.", 400)
         if body.get("age_confirmed") is False:
             return error_response("You must confirm that you are at least 13 years old to create an account.", 400)
 
@@ -3801,8 +3822,8 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         new_password = str(body.get("new_password") or body.get("password") or "")
         if not tok:
             return error_response("Password reset token is required.", 400)
-        if len(new_password) < 6:
-            return error_response("New password must be at least 6 characters long.", 400)
+        if len(new_password) < MIN_PASSWORD_LENGTH:
+            return error_response(f"New password must be at least {MIN_PASSWORD_LENGTH} characters long.", 400)
 
         now_utc_str = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
         conn = get_db()
@@ -4117,6 +4138,47 @@ def _dispatch_api_request(method, path, headers, body_bytes):
             "templates": get_all_template_previews(base_url),
         })
 
+    # ================== FIRST-RUN ONBOARDING CHECKLIST STATUS ==================
+    if path_only == "/api/onboarding/status" and method == "GET":
+        if not user:
+            return error_response("Login required", 401)
+        uid = int(user["id"])
+        conn = get_db()
+        cursor = conn.cursor()
+        joined_spaces_count = int(
+            cursor.execute("SELECT COUNT(*) FROM group_members WHERE user_id = ?", (uid,)).fetchone()[0] or 0
+        )
+        kudos_given_count = int(
+            cursor.execute(
+                "SELECT COUNT(*) FROM feed_items WHERE author_id = ? AND item_type = 'KUDOS'", (uid,)
+            ).fetchone()[0]
+            or 0
+        )
+        has_volunteer_profile = bool(
+            cursor.execute(
+                "SELECT 1 FROM volunteer_profiles WHERE user_id = ? AND is_active = 1", (uid,)
+            ).fetchone()
+        )
+        conn.close()
+        uname = str(user.get("username") or "").strip()
+        is_generic_handle = bool(re.match(r"^Neighbor_\d+$", uname))
+        has_custom_profile = (not is_generic_handle) or bool(str(user.get("bio") or "").strip())
+        steps = {
+            "customize_profile": has_custom_profile,
+            "join_space": joined_spaces_count > 0,
+            "give_kudos": kudos_given_count > 0,
+            "volunteer_listing": has_volunteer_profile,
+        }
+        completed_count = sum(1 for v in steps.values() if v)
+        return json_response({
+            "success": True,
+            "is_generic_handle": is_generic_handle,
+            "steps": steps,
+            "completed_count": completed_count,
+            "total_steps": len(steps),
+            "all_done": completed_count == len(steps),
+        })
+
     # ================== USER PROFILES & HISTORY ==================
     if path_only == "/api/users/profile" and method == "PUT":
         if not user:
@@ -4139,6 +4201,9 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         for keyword in BLOCKLISTED_KEYWORDS:
             if keyword in profile_text:
                 return error_response(f"Profile update blocked by automated safety filter (prohibited phrase: '{keyword}').", 400)
+
+        if password and len(password) < MIN_PASSWORD_LENGTH:
+            return error_response(f"New password must be at least {MIN_PASSWORD_LENGTH} characters long.", 400)
 
         conn = get_db()
         cursor = conn.cursor()

@@ -50,10 +50,10 @@ CONTENT_SECURITY_POLICY = (
     "script-src 'self' https://accounts.google.com https://challenges.cloudflare.com; "
     "script-src-elem 'self' https://accounts.google.com https://challenges.cloudflare.com; "
     "script-src-attr 'unsafe-inline'; "
-    "style-src 'self' https://fonts.googleapis.com https://accounts.google.com; "
-    "style-src-elem 'self' https://fonts.googleapis.com https://accounts.google.com; "
+    "style-src 'self' https://accounts.google.com; "
+    "style-src-elem 'self' https://accounts.google.com; "
     "style-src-attr 'unsafe-inline'; "
-    "font-src 'self' data: https://fonts.gstatic.com; "
+    "font-src 'self' data:; "
     "img-src 'self' data: blob: https:; "
     "connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://challenges.cloudflare.com; "
     "frame-src 'self' blob: https://accounts.google.com https://challenges.cloudflare.com; "
@@ -315,6 +315,8 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
                 mime_type = "text/css"
             elif file_path.endswith(".html"):
                 mime_type = "text/html"
+            elif file_path.endswith(".woff2"):
+                mime_type = "font/woff2"
             else:
                 mime_type = "application/octet-stream"
 

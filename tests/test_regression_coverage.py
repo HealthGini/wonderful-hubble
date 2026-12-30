@@ -1321,15 +1321,19 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         style_path = os.path.join(base_dir, "static", "style.css")
         app_path = os.path.join(base_dir, "static", "app.js")
 
+        fonts_path = os.path.join(base_dir, "static", "fonts.css")
         with open(index_path, "r", encoding="utf-8") as f:
             html = f.read()
+        with open(fonts_path, "r", encoding="utf-8") as f:
+            fonts_css = f.read()
         with open(style_path, "r", encoding="utf-8") as f:
             css = f.read()
         with open(app_path, "r", encoding="utf-8") as f:
             js = f.read()
 
-        self.assertIn("Plus Jakarta Sans", html)
-        self.assertIn("Outfit", html)
+        self.assertIn('href="/fonts.css"', html)
+        self.assertIn("Plus Jakarta Sans", fonts_css)
+        self.assertIn("Outfit", fonts_css)
         self.assertIn("Plus Jakarta Sans", css)
         self.assertIn("Outfit", css)
         self.assertIn("#faf9f6", html)
@@ -7550,12 +7554,15 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertEqual(st_nw, 200)
         self.assertEqual(body_ex.get("otp_sent"), body_nw.get("otp_sent"))
 
-        # 5. CSP tightening & external embed assets
+        # 5. CSP tightening (including zero external Google Fonts hosts) & external embed assets
         csp = srv.CONTENT_SECURITY_POLICY
         self.assertIn("script-src 'self' https://accounts.google.com https://challenges.cloudflare.com;", csp)
         self.assertIn("script-src-elem 'self' https://accounts.google.com https://challenges.cloudflare.com;", csp)
-        self.assertIn("style-src 'self' https://fonts.googleapis.com https://accounts.google.com;", csp)
-        self.assertIn("style-src-elem 'self' https://fonts.googleapis.com https://accounts.google.com;", csp)
+        self.assertIn("style-src 'self' https://accounts.google.com;", csp)
+        self.assertIn("style-src-elem 'self' https://accounts.google.com;", csp)
+        self.assertIn("font-src 'self' data:;", csp)
+        self.assertNotIn("fonts.googleapis.com", csp)
+        self.assertNotIn("fonts.gstatic.com", csp)
         with open(os.path.join(base_dir, "static", "embed.html"), "r", encoding="utf-8") as f:
             embed_html = f.read()
         self.assertNotIn("<style>", embed_html)
@@ -7660,18 +7667,21 @@ class TestRegressionCoverage(GoodDeedsTestCase):
                 },
             )
             self.assertEqual(st_reg, 201, f"Minimal email+password signup failed: {body_reg}")
-            self.assertEqual(body_reg["user"]["username"], "Jordan_River")
+            self.assertRegex(body_reg["user"]["username"], r"^Neighbor_\d{4,}$")
+            self.assertNotIn("jordan", body_reg["user"]["username"].lower())
+            self.assertNotIn("river", body_reg["user"]["username"].lower())
             self.assertEqual(body_reg["user"]["email_verified"], 1)
             jordan_hdr = self.get_auth_headers(body_reg["token"])
 
-        # Second user with colliding email local part gets a deduplicated starter handle
+        # Second user with colliding email local part still gets a distinct neutral handle
         st_reg2, _, body_reg2 = self.make_request(
             "POST",
             "/api/auth/signup",
             body={"email": "jordan.river@another.org", "password": "Password123!"},
         )
         self.assertEqual(st_reg2, 201)
-        self.assertEqual(body_reg2["user"]["username"], "Jordan_River_2")
+        self.assertRegex(body_reg2["user"]["username"], r"^Neighbor_\d{4,}$")
+        self.assertNotEqual(body_reg2["user"]["username"], body_reg["user"]["username"])
 
         # Profile completion: user updates username, phone, bio, avatar after joining
         st_dup_prof, _, body_dup_prof = self.make_request(
@@ -7722,7 +7732,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("@media (max-width: 767px)", css)
         self.assertIn('.gd-filters-collapsible[data-open="false"]', css)
         self.assertIn("landingSignupCta.hidden = Boolean(user);", js)
-        self.assertIn("(at least 6 characters)", html)
+        self.assertIn("(at least 8 characters)", html)
 
     def test_mobile_header_fit_dropdown_hover_bridge_and_reporting_hardening(self):
         """
@@ -8480,6 +8490,155 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('id="btn-vd-edit-volunteer-listing"', html)
         self.assertIn("My Volunteer Details</h1>", html)
         self.assertIn('path === "/service-hours" || path === "/volunteer-details"', js)
+
+    def test_live_retest_fixes_neutral_handles_8char_pw_onboarding_cf_ip_and_self_hosted_fonts(self):
+        """
+        Regression test covering the live retest bugfixes and polish pass:
+          1. Volunteers empty-state uses declared volunteerActiveCategory / volunteerActiveMode
+             (never undeclared volunteerCategoryFilter / volunteerModeFilter).
+          2. Logged-in phone header (<=430px / <=380px) & long #prof-username wrapping CSS present.
+          3. Neutral Neighbor_XXXX starter handle never leaks email local parts.
+          4. Minimum password length raised to 8 characters on signup, OTP, reset, and profile updates
+             while still allowing existing accounts to log in.
+          5. GET /api/onboarding/status tracks 4 first-run steps and updates dynamically.
+          6. TRUST_CLOUDFLARE_IP=1 safely prefers valid CF-Connecting-IP ONLY behind a trusted proxy,
+             and ignores spoofed CF-Connecting-IP when unset or unproxied.
+          7. Self-hosted Outfit & Plus Jakarta Sans WOFF2 fonts exist with zero Google Fonts external URLs.
+          8. Real Copy link button replaces Direct Share Link, and Messages empty state explains Requests.
+        """
+        import re
+        from unittest import mock
+
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        html = open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8").read()
+        js = open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8").read()
+        css = open(os.path.join(base_dir, "static", "style.css"), "r", encoding="utf-8").read()
+        fonts_css = open(os.path.join(base_dir, "static", "fonts.css"), "r", encoding="utf-8").read()
+
+        # 1. Volunteers empty-state bugfix
+        self.assertNotIn("volunteerCategoryFilter", js)
+        self.assertNotIn("volunteerModeFilter", js)
+        m = re.search(r"const hasActiveFilter = .*", js)
+        self.assertIsNotNone(m)
+        self.assertIn("volunteerActiveCategory", m.group(0))
+        self.assertIn("volunteerActiveMode", m.group(0))
+
+        # 2. Phone header & long username wrap CSS
+        self.assertIn("max-width: 430px", css)
+        self.assertIn("max-width: 380px", css)
+        self.assertIn("#prof-username", css)
+        self.assertIn("overflow-wrap: anywhere", css)
+
+        # 3 & 4. Neutral handle + 8-character password minimum
+        st_short_otp, _, _ = self.make_request(
+            "POST",
+            "/api/auth/signup/send_otp",
+            body={"email": "shortpw@example.org", "password": "1234567"},
+        )
+        self.assertEqual(st_short_otp, 400)
+
+        st_short_su, _, _ = self.make_request(
+            "POST",
+            "/api/auth/signup",
+            body={"email": "shortpw2@example.org", "password": "1234567"},
+        )
+        self.assertEqual(st_short_su, 400)
+
+        st_ok_su, _, body_ok_su = self.make_request(
+            "POST",
+            "/api/auth/signup",
+            body={"email": "jane.q.public+gd@company.org", "password": "StrongPassword123!"},
+        )
+        self.assertEqual(st_ok_su, 201, body_ok_su)
+        uname = body_ok_su["user"]["username"]
+        self.assertRegex(uname, r"^Neighbor_\d{4,}$")
+        for frag in ("jane", "public", "company"):
+            self.assertNotIn(frag, uname.lower())
+
+        jane_hdr = self.get_auth_headers(body_ok_su["token"])
+        # Profile password change rejects <8 chars
+        st_short_prof_pw, _, _ = self.make_request(
+            "PUT", "/api/users/profile", headers=jane_hdr, body={"password": "short77"}
+        )
+        self.assertEqual(st_short_prof_pw, 400)
+
+        # 5. First-run onboarding status API
+        st_ob_guest, _, _ = self.make_request("GET", "/api/onboarding/status")
+        self.assertEqual(st_ob_guest, 401)
+        st_ob, _, ob_body = self.make_request("GET", "/api/onboarding/status", headers=jane_hdr)
+        self.assertEqual(st_ob, 200)
+        self.assertTrue(ob_body["is_generic_handle"])
+        self.assertFalse(ob_body["steps"]["customize_profile"])
+        self.assertFalse(ob_body["steps"]["join_space"])
+        self.assertEqual(ob_body["completed_count"], 0)
+        self.assertEqual(ob_body["total_steps"], 4)
+
+        # Customizing username flips customize_profile to True
+        st_ren, _, _ = self.make_request(
+            "PUT", "/api/users/profile", headers=jane_hdr, body={"username": "Sunny_Jane"}
+        )
+        self.assertEqual(st_ren, 200)
+        st_ob2, _, ob_body2 = self.make_request("GET", "/api/onboarding/status", headers=jane_hdr)
+        self.assertEqual(st_ob2, 200)
+        self.assertFalse(ob_body2["is_generic_handle"])
+        self.assertTrue(ob_body2["steps"]["customize_profile"])
+        self.assertEqual(ob_body2["completed_count"], 1)
+
+        # 6. Cloudflare + Render get_client_ip behavior
+        with mock.patch.dict(os.environ, {"TRUST_CLOUDFLARE_IP": ""}):
+            # Default off: ignores CF-Connecting-IP and uses rightmost XFF
+            self.assertEqual(
+                self.handlers.get_client_ip({
+                    "X-GoodDeeds-Peer-IP": "10.0.0.5",
+                    "CF-Connecting-IP": "198.51.100.77",
+                    "X-Forwarded-For": "198.51.100.77, 162.158.10.5",
+                }),
+                "162.158.10.5",
+            )
+        with mock.patch.dict(os.environ, {"TRUST_CLOUDFLARE_IP": "1"}):
+            # Behind trusted proxy: uses validated CF-Connecting-IP
+            self.assertEqual(
+                self.handlers.get_client_ip({
+                    "X-GoodDeeds-Peer-IP": "10.0.0.5",
+                    "CF-Connecting-IP": "198.51.100.77",
+                    "X-Forwarded-For": "198.51.100.77, 162.158.10.5",
+                }),
+                "198.51.100.77",
+            )
+            # Direct untrusted peer: STILL ignores spoofed CF-Connecting-IP
+            self.assertEqual(
+                self.handlers.get_client_ip({
+                    "X-GoodDeeds-Peer-IP": "172.217.14.206",
+                    "CF-Connecting-IP": "198.51.100.77",
+                }),
+                "172.217.14.206",
+            )
+
+        # 7. Self-hosted fonts (zero external Google Fonts references)
+        for rel in ("static/index.html", "static/style.css", "static/embed.html", "static/demo_nami_embed.html"):
+            txt = open(os.path.join(base_dir, rel), "r", encoding="utf-8").read()
+            self.assertNotIn("fonts.googleapis.com", txt, f"External Google Fonts link left in {rel}")
+            self.assertNotIn("fonts.gstatic.com", txt, f"External Google Fonts host left in {rel}")
+        self.assertIn('href="/fonts.css"', html)
+        self.assertIn("/assets/fonts/outfit-latin.woff2", fonts_css)
+        self.assertIn("/assets/fonts/plus-jakarta-sans-latin.woff2", fonts_css)
+        for font_file in (
+            "outfit-latin.woff2",
+            "outfit-latin-ext.woff2",
+            "plus-jakarta-sans-latin.woff2",
+            "plus-jakarta-sans-latin-ext.woff2",
+        ):
+            self.assertTrue(os.path.exists(os.path.join(base_dir, "static", "assets", "fonts", font_file)))
+
+        # 8. Real Copy link button, Messages Requests explainer, & Onboarding Checklist UI
+        self.assertNotIn("Direct Share Link", js)
+        self.assertIn("Copy link", js)
+        self.assertIn("window.copyItemShareLink = copyItemShareLink", js)
+        self.assertIn('id="dm-requests-explainer"', html)
+        self.assertIn("What are Message Requests?", html)
+        self.assertIn('id="onboarding-checklist-card"', html)
+        self.assertIn("window.loadOnboardingChecklist = loadOnboardingChecklist", js)
+        self.assertIn("window.dismissOnboardingChecklist = dismissOnboardingChecklist", js)
 
 
 

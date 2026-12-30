@@ -4,11 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GoodDeeds.space — Where Kindness Connects People to the Support They Deserve</title>
-  <!-- Google Fonts: Plus Jakarta Sans & Outfit for modern, soft typography -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <!-- Self-hosted Compiled Tailwind CSS (no runtime CDN) -->
+  <!-- Self-hosted Fonts & Compiled Tailwind CSS (zero third-party font or CDN requests) -->
+  <link rel="stylesheet" href="/fonts.css">
   <link rel="stylesheet" href="/tailwind.css">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -448,6 +445,8 @@
     <!-- ================== VIEW 2: UNIFIED HOME FEED (KUDOS + POSTS) ================== -->
     <section id="view-feed" class="hidden space-y-6">
       <div id="pending-invitations-banner" class="hidden"></div>
+      <!-- First-Run Onboarding Checklist (shown to new members until completed or dismissed) -->
+      <div id="onboarding-checklist-card" class="hidden gd-surface-card bg-gradient-to-r from-teal-50/80 via-white to-amber-50/70 border-teal-200/90 p-5 sm:p-6 space-y-4"></div>
       <!-- Community Creation Bar -->
       <h1 class="sr-only">Community Feed</h1>
       <div id="community-creation-bar" hidden class="hidden gd-surface-card bg-gradient-to-r from-amber-50/70 via-white to-teal-50/70 p-5 sm:p-6 rounded-2xl flex-col lg:flex-row items-center justify-between gap-4 sm:gap-6">
@@ -968,12 +967,22 @@
 
         <!-- Right Pane: Active Thread -->
         <div id="dm-thread-pane" class="hidden lg:flex lg:col-span-8 flex-col bg-white min-h-[34rem]">
-          <!-- Empty State -->
-          <div id="dm-empty-state" class="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-3">
+          <!-- Empty State & First-Open Welcome -->
+          <div id="dm-empty-state" class="flex-1 flex flex-col items-center justify-center text-center p-6 sm:p-8 space-y-4">
             <div class="text-4xl" aria-hidden="true">💬</div>
-            <h2 class="text-xl font-black text-stone-800">Select a conversation</h2>
-            <p class="text-sm text-stone-600 max-w-md font-medium">Choose a thread from your inbox or start a private message with any GoodDeeds member.</p>
+            <div class="space-y-1.5 max-w-md">
+              <h2 class="text-xl font-black text-stone-900">Welcome to Private Messages</h2>
+              <p class="text-sm text-stone-600 font-medium">Choose a conversation from your inbox or start a new private message with any GoodDeeds member.</p>
+            </div>
             <button type="button" onclick="openNewDmModal()" class="px-5 py-2.5 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-xs transition touch-target">✏️ Start a New Message</button>
+            <div id="dm-requests-explainer" class="mt-2 max-w-md w-full text-left p-4 rounded-2xl bg-teal-50/70 border border-teal-200/80 space-y-1.5">
+              <div class="text-xs font-black uppercase tracking-wider text-teal-900">🛡️ What are Message Requests?</div>
+              <ul class="text-xs text-stone-700 font-medium space-y-1 list-disc pl-4 leading-relaxed">
+                <li>First-time messages from someone new arrive in <strong>Requests</strong> (capped at 1 message until you accept).</li>
+                <li>You stay in control: <strong>Accept</strong> to chat freely, <strong>Decline</strong>, <strong>Block</strong>, or <strong>Report</strong> anytime.</li>
+                <li>Your personal email address is never shared — email alerts only let you know a new message is waiting here.</li>
+              </ul>
+            </div>
           </div>
 
           <!-- Active Thread View -->
@@ -1677,8 +1686,8 @@
                 <input type="email" id="sup-email" required placeholder="alex@example.com" autocomplete="email" class="w-full px-4 py-3 rounded-xl border-2 border-stone-300 font-bold text-base bg-stone-50 focus:bg-white focus:border-teal-700 transition">
               </div>
               <div>
-                <label for="sup-pw" class="block font-black text-stone-700 text-sm mb-1">Password <span class="text-red-600">*</span> <span class="text-stone-600 font-semibold text-xs">(at least 6 characters)</span></label>
-                <input type="password" id="sup-pw" required minlength="6" autocomplete="new-password" placeholder="At least 6 characters" class="w-full px-4 py-3 rounded-xl border-2 border-stone-300 font-bold text-base bg-stone-50 focus:bg-white focus:border-teal-700 transition">
+                <label for="sup-pw" class="block font-black text-stone-700 text-sm mb-1">Password <span class="text-red-600">*</span> <span class="text-stone-600 font-semibold text-xs">(at least 8 characters)</span></label>
+                <input type="password" id="sup-pw" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters" class="w-full px-4 py-3 rounded-xl border-2 border-stone-300 font-bold text-base bg-stone-50 focus:bg-white focus:border-teal-700 transition">
               </div>
             </div>
 
@@ -2198,16 +2207,16 @@
         <button type="button" onclick="closeModal('modal-reset-password')" class="w-10 h-10 rounded-full flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 text-2xl font-black transition touch-target" aria-label="Close modal" title="Close">✕</button>
       </div>
       <p class="text-stone-600 font-medium text-sm leading-relaxed">
-        Choose a strong new password (at least 6 characters) for your GoodDeeds.space account.
+        Choose a strong new password (at least 8 characters) for your GoodDeeds.space account.
       </p>
       <form onsubmit="handleResetPassword(event)" class="space-y-4">
         <div>
           <label for="reset-pw-new" class="block font-black text-stone-700 mb-1">New Password</label>
-          <input type="password" id="reset-pw-new" required minlength="6" placeholder="••••••••" class="w-full px-5 py-3.5 rounded-xl border-2 border-stone-300 font-bold text-base bg-stone-50 focus:bg-white focus:border-amber-700">
+          <input type="password" id="reset-pw-new" required minlength="8" placeholder="At least 8 characters" class="w-full px-5 py-3.5 rounded-xl border-2 border-stone-300 font-bold text-base bg-stone-50 focus:bg-white focus:border-amber-700">
         </div>
         <div>
           <label for="reset-pw-confirm" class="block font-black text-stone-700 mb-1">Confirm New Password</label>
-          <input type="password" id="reset-pw-confirm" required minlength="6" placeholder="••••••••" class="w-full px-5 py-3.5 rounded-xl border-2 border-stone-300 font-bold text-base bg-stone-50 focus:bg-white focus:border-amber-700">
+          <input type="password" id="reset-pw-confirm" required minlength="8" placeholder="At least 8 characters" class="w-full px-5 py-3.5 rounded-xl border-2 border-stone-300 font-bold text-base bg-stone-50 focus:bg-white focus:border-amber-700">
         </div>
         <button type="submit" class="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-lg rounded-2xl shadow-lg transition touch-target">
           Save New Password ✓
@@ -2355,8 +2364,8 @@
           <input type="tel" id="eprof-phone" maxlength="40" placeholder="Optional phone number" class="w-full px-5 py-3 rounded-xl border-2 border-stone-300 font-semibold bg-stone-50 focus:bg-white focus:border-teal-700 transition">
         </div>
         <div>
-          <label for="eprof-pw" class="block font-black text-stone-700 mb-1">New Password (leave blank to keep current)</label>
-          <input type="password" id="eprof-pw" placeholder="••••••••" class="w-full px-5 py-3.5 rounded-xl border-2 border-stone-300 font-bold bg-stone-50">
+          <label for="eprof-pw" class="block font-black text-stone-700 mb-1">New Password <span class="text-stone-500 font-semibold text-xs">(at least 8 characters — leave blank to keep current)</span></label>
+          <input type="password" id="eprof-pw" minlength="8" placeholder="••••••••" class="w-full px-5 py-3.5 rounded-xl border-2 border-stone-300 font-bold bg-stone-50">
         </div>
 
         <div id="eprof-email-prefs-section" class="p-4 rounded-2xl bg-amber-50/60 border border-amber-200/80 space-y-3">

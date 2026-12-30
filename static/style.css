@@ -1,5 +1,4 @@
-/* gooddeeds.space Modern Warm Editorial Design System */
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+/* gooddeeds.space Modern Warm Editorial Design System (fonts self-hosted via /fonts.css) */
 
 :root {
   --gd-bg: #f7f6f2;
@@ -481,4 +480,25 @@ input[type="search"]::-ms-reveal {
   color: #1c1917;
   border: 1px solid #e7e5e4;
   border-radius: 1.15rem 1.15rem 1.15rem 0.3rem;
+}
+
+/* Phones (<=430px): keep the logged-in header (menu, wordmark, chat, bell, avatar) cleanly inside one row. */
+@media (max-width: 430px) {
+  #site-brand-logo span:first-child { font-size: 1.05rem; }
+  #site-brand-logo span:last-child { font-size: 0.9rem; }
+  #nav-auth-user { gap: 0.25rem; column-gap: 0.25rem; }
+  #nav-auth-user > * { margin-left: 0 !important; margin-right: 0 !important; }
+  #nav-messages-btn, #nav-notifications-btn { padding: 0.4rem; }
+}
+/* Very long usernames wrap gracefully instead of touching card edges. */
+#prof-username {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+  font-size: clamp(1.5rem, 7vw, 2.25rem);
+}
+@media (max-width: 380px) {
+  #site-brand-logo span:first-child { font-size: 0.95rem; }
+  #site-brand-logo span:last-child { font-size: 0.8rem; }
+  #mobile-menu-btn { padding: 0.35rem; }
 }
