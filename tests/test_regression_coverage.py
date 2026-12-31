@@ -109,9 +109,9 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             self.assertNotEqual(pos, -1, f"Pill '{pill}' not found in expected order in theme-pills-bar")
             last_pos = pos
 
-        self.assertIn('📝 General Posts', pills_segment)
-        self.assertIn('📅 Community Events', pills_segment)
-        self.assertIn('📚 Community Resources', pills_segment)
+        self.assertIn('📝 Posts', pills_segment)
+        self.assertIn('📅 Events', pills_segment)
+        self.assertNotIn('📚 Community Resources', pills_segment)
 
     def test_theme_order_and_space_categories(self):
         """
@@ -334,9 +334,10 @@ class TestRegressionCoverage(GoodDeedsTestCase):
 
     def test_space_details_resources_tab_restoration(self):
         """
-        Asserts #gtab-resources, #gcontent-resources, and #group-resources-list exist in static/index.html.
-        Asserts switchGroupTab includes "resources" and renderGroupResources uses attachment helpers in static/app.js.
-        Verifies client-side aggregation of space resources and attachments in a 1-column layout with contextual descriptions.
+        Verifies Space pinned guides & links (#group-pinned-resources-section / #group-resources-list)
+        are unified inside the Space Posts tab (#gcontent-posts) with no redundant Resources tab,
+        while switchGroupTab("resources") routes smoothly to "posts" and renderGroupResources uses
+        attachment helpers cleanly.
         """
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         index_path = os.path.join(base_dir, "static", "index.html")
@@ -344,34 +345,29 @@ class TestRegressionCoverage(GoodDeedsTestCase):
 
         with open(index_path, "r", encoding="utf-8") as f:
             html = f.read()
-        self.assertIn("id=\"gtab-resources\"", html)
-        self.assertIn("id=\"gcontent-resources\"", html)
+        self.assertNotIn("id=\"gtab-resources\"", html)
+        self.assertNotIn("id=\"gcontent-resources\"", html)
+        self.assertIn("id=\"group-pinned-resources-section\"", html)
         self.assertIn("id=\"group-resources-list\"", html)
         self.assertIn("id=\"admin-curate-box\"", html)
-        self.assertIn("id=\"group-resources-list\" class=\"flex flex-col space-y-4\"", html)
-        
-        # Verify that the Add Space Resources form is removed from inside gcontent-resources tab
-        gcontent_res_start = html.find('id="gcontent-resources"')
-        gcontent_res_end = html.find('</div>', gcontent_res_start + 1)
-        gcontent_res_block = html[gcontent_res_start:gcontent_res_end + 6]
-        self.assertNotIn("Add Space Resources", gcontent_res_block)
+
+        # Verify pinned guides & links live inside #gcontent-posts (before #group-posts-list)
+        pos_posts_box = html.find('id="gcontent-posts"')
+        pos_pinned_box = html.find('id="group-pinned-resources-section"')
+        pos_posts_list = html.find('id="group-posts-list"')
+        self.assertTrue(0 < pos_posts_box < pos_pinned_box < pos_posts_list)
 
         with open(app_path, "r", encoding="utf-8") as f:
             js = f.read()
-        self.assertIn("\"resources\"", js)
+        self.assertIn('const resolvedTab = (tabName === "resources") ? "posts" : tabName;', js)
         self.assertIn("renderGroupResources", js)
         self.assertIn("formatResourceSummary", js)
         self.assertIn("window.formatResourceSummary = formatResourceSummary", js)
         self.assertIn("_attachmentCache", js)
         self.assertIn("openAttachment", js)
         self.assertIn("formatAttachmentLabel", js)
-        self.assertIn("container.className = \"flex flex-col space-y-4\"", js)
         self.assertIn("async function renderGroupResources()", js)
-        self.assertIn("/feed?group_id=", js)
-        self.assertIn("Curated by ", js)
-        self.assertIn("From post: ", js)
-        self.assertIn("From kudos: ", js)
-        self.assertIn("Shared by ", js)
+        self.assertIn("Pinned by ", js)
 
         # Integration test: verify that posting a post and kudos with resource_url to a space makes them accessible via /api/feed?group_id=
         token = self.get_token("maya@gooddeeds.space")
@@ -1399,15 +1395,14 @@ class TestRegressionCoverage(GoodDeedsTestCase):
 
         self.assertIn("Topic:", html)
         self.assertIn("Type:", html)
-        self.assertIn("filterByFormat('GENERAL')", html)
+        self.assertIn("filterByFormat('POSTS')", html)
         self.assertIn("filterByFormat('EVENT')", html)
-        self.assertIn("filterByFormat('RESOURCE')", html)
-        self.assertIn("filterLandingByFormat('GENERAL')", html)
+        self.assertNotIn("filterByFormat('RESOURCE')", html)
+        self.assertIn("filterLandingByFormat('POSTS')", html)
         self.assertIn("filterLandingByFormat('EVENT')", html)
-        self.assertIn("filterLandingByFormat('RESOURCE')", html)
-        self.assertIn("📝 General Posts", html)
-        self.assertIn("📅 Community Events", html)
-        self.assertIn("📚 Community Resources", html)
+        self.assertNotIn("filterLandingByFormat('RESOURCE')", html)
+        self.assertIn("📝 Posts", html)
+        self.assertIn("📅 Events", html)
         self.assertIn("window.filterByFormat = filterByFormat", js)
         self.assertIn("window.filterLandingByFormat = filterLandingByFormat", js)
 
@@ -2480,11 +2475,10 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertEqual(status_feed2, 200)
         self.assertEqual(feed_body2["feed"][0]["id"], kudos_id)
 
-        # (b) Visual distinction between Kudos and Posts in renderFeedCard
+        # (b) Visual distinction between Kudos, Posts, and Events in renderFeedCard
         self.assertIn("🌟 Gratitude Kudos", js)
-        self.assertIn("📝 General Post", js)
-        self.assertIn("📅 Community Event", js)
-        self.assertIn("📚 Community Resource", js)
+        self.assertIn("📝 Post", js)
+        self.assertIn("📅 Event", js)
 
         # (c) Interactive clickable URL/file preview in Step 2 of 2 confirmation popup
         self.assertIn("confirm-post-attachments", js)
@@ -2990,23 +2984,20 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(app_js_path, "r", encoding="utf-8") as f:
             js = f.read()
 
-        # 1. Plural Type filter buttons in both landing and feed filter bars
+        # 1. Clean 2-pill Type filter buttons ('📝 Posts' and '📅 Events') in both landing and feed filter bars
         for row_id in ('id="landing-type-pills-row"', 'id="feed-type-pills-row"'):
             start_idx = html.find(row_id)
             self.assertNotEqual(start_idx, -1, f"Missing {row_id}")
             end_idx = html.find("</div>", start_idx)
             row_segment = html[start_idx:end_idx]
-            self.assertIn(">📝 General Posts</button>", row_segment)
-            self.assertIn(">📅 Community Events</button>", row_segment)
-            self.assertIn(">📚 Community Resources</button>", row_segment)
-            self.assertNotIn(">📝 General Post</button>", row_segment)
-            self.assertNotIn(">📅 Community Event</button>", row_segment)
-            self.assertNotIn(">📚 Community Resource</button>", row_segment)
+            self.assertIn(">📝 Posts</button>", row_segment)
+            self.assertIn(">📅 Events</button>", row_segment)
+            self.assertNotIn(">📚 Community Resources</button>", row_segment)
+            self.assertNotIn(">📝 General Posts</button>", row_segment)
 
-        # Active toolbar filter chips also pluralized
-        self.assertIn('activeChips.push("📚 Community Resources")', js)
-        self.assertIn('activeChips.push("📅 Community Events")', js)
-        self.assertIn('activeChips.push("📝 General Posts")', js)
+        # Active toolbar filter chips match the simplified labels
+        self.assertIn('activeChips.push("📅 Events")', js)
+        self.assertIn('activeChips.push("📝 Posts")', js)
 
         # 2. Space Detail Events tab UI & JS handlers
         self.assertIn('id="gtab-events"', html)
@@ -3015,14 +3006,16 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('id="gcontent-events"', html)
         self.assertIn('id="group-events-list"', html)
 
-        # Verify tab order inside Space Detail: Posts -> Events -> Resources
+        # Verify streamlined 4-tab order inside Space Detail: Chat -> Kudos -> Posts -> Events (no separate Resources tab)
+        pos_chat = html.find('id="gtab-chat"')
+        pos_kudos = html.find('id="gtab-kudos"')
         pos_posts = html.find('id="gtab-posts"')
         pos_events = html.find('id="gtab-events"')
-        pos_resources = html.find('id="gtab-resources"')
-        self.assertTrue(0 < pos_posts < pos_events < pos_resources)
+        self.assertTrue(0 < pos_chat < pos_kudos < pos_posts < pos_events)
+        self.assertEqual(html.find('id="gtab-resources"'), -1)
 
         self.assertIn('"events"', js)
-        self.assertIn('if (tabName === "events") renderGroupEvents();', js)
+        self.assertIn('if (resolvedTab === "events") renderGroupEvents();', js)
         self.assertIn("async function renderGroupEvents()", js)
         self.assertIn("window.renderGroupEvents = renderGroupEvents", js)
         self.assertIn("group-events-creation-banner", js)
@@ -3192,18 +3185,14 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
             js = f.read()
 
-        # 1. Verify multi-select checkboxes & smart nudge in HTML and JS
+        # 1. Verify unified 2-choice Post vs Event selector in HTML and JS (no redundant Resource checkbox/nudge)
         self.assertIn('id="post-subtype-chk-general"', html)
         self.assertIn('id="post-subtype-chk-event"', html)
-        self.assertIn('id="post-subtype-chk-resource"', html)
-        self.assertIn('type="checkbox" id="post-subtype-chk-general" name="post_subtype"', html)
-        self.assertIn('type="checkbox" id="post-subtype-chk-event" name="post_subtype"', html)
-        self.assertIn('type="checkbox" id="post-subtype-chk-resource" name="post_subtype"', html)
-        self.assertIn("Select all that apply", html)
-        self.assertIn('id="post-resource-nudge"', html)
-        self.assertIn('id="btn-enable-resource-tag-nudge"', html)
-        self.assertIn("enablePostResourceTagFromNudge()", html)
-        self.assertIn('oninput="updatePostResourceNudge()"', html)
+        self.assertIn('type="radio" id="post-subtype-chk-general" name="post_subtype"', html)
+        self.assertIn('type="radio" id="post-subtype-chk-event" name="post_subtype"', html)
+        self.assertNotIn('id="post-subtype-chk-resource"', html)
+        self.assertNotIn('id="post-resource-nudge"', html)
+        self.assertIn("Attached files and links appear directly on your post card.", html)
 
         self.assertIn("function getItemSubtypes(", js)
         self.assertIn("window.getItemSubtypes = getItemSubtypes", js)
@@ -6000,11 +5989,11 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
             js = f.read()
 
-        # 1. Verify '📚 + Share Space Resources' CTA banner and helper in Space Resources tab
-        self.assertIn("group-resources-creation-banner", js)
-        self.assertIn("📚 + Share Space Resources", js)
+        # 1. Verify unified Space Posts CTA banner and legacy helper compatibility
+        self.assertIn("group-posts-creation-banner", js)
+        self.assertIn("Share updates, guides, helpful links, or files with", js)
         self.assertIn("openSpaceResourcePostModal", js)
-        self.assertIn('openCreatePostPage({ subtype: "RESOURCE" })', js)
+        self.assertIn('openCreatePostPage({ subtype: "GENERAL" })', js)
 
         # 2. Verify Space Chat Board @mention autocomplete UI and handlers
         self.assertIn('id="group-chat-mention-suggestions"', html)
@@ -6719,7 +6708,28 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("866-427-4747", js)
         self.assertIn("Oprima 2 para Español", js)
         self.assertIn("425-885-6264".replace("425-", "(425) "), js)
-        self.assertTrue(os.path.exists(os.path.join(base_dir, "scripts", "seed_nami_eastside_demo.py")))
+        seed_path = os.path.join(base_dir, "scripts", "seed_nami_eastside_demo.py")
+        self.assertTrue(os.path.exists(seed_path))
+        with open(seed_path, "r", encoding="utf-8") as sf:
+            seed_src = sf.read()
+        for expected_nami_token in (
+            "2027 NAMI Eastside Annual Member Meeting",
+            "Together Center, Redmond, WA",
+            "2027-01-30",
+            "events%2F70297",
+            "https://forms.gle/dgJpcWPc1ddna2Sv7",
+            "safeTALK Suicide Prevention Class",
+            "events%2F67961",
+            "Bob Krulish",
+            "https://www.theableingmovement.com/nami-eastside-february-2027",
+            "2027 NAMI Eastside Youth Mental Health Conference",
+            "Paint & Sip with a Purpose",
+            "2027-02-27",
+            "https://www.tickettailor.com/events/whiteflutter/2550600",
+            "Marc Oommen",
+        ):
+            self.assertIn(expected_nami_token, seed_src)
+        self.assertNotIn("stevensfmly@msn.com", seed_src)
 
     def test_partner_embed_widget_and_nami_demo_page(self):
         """
@@ -6816,9 +6826,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('document.getElementById("post-discovery-card")', js)
         self.assertIn('document.getElementById("post-discovery-recommended-badge")', js)
         self.assertIn('document.getElementById("post-discovery-subtitle")', js)
-        self.assertIn("⭐ Recommended for Events & Resources", js)
-        self.assertIn("⭐ Recommended for Community Events", js)
-        self.assertIn("⭐ Recommended for Community Resources", js)
+        self.assertIn("⭐ Recommended for Events", js)
 
         # 5. Category uses a real <select> dropdown + "Other (Custom category)" text fallback (no flaky <datalist>)
         self.assertIn('<select id="post-category"', composer_html)
@@ -8881,6 +8889,64 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         # 3. Moderation queue cards & main container guard against long unbroken text overflow
         self.assertIn("overflow-x: clip;", css)
         self.assertIn('<div class="space-y-2 flex-1 min-w-0">', js)
+
+    def test_unified_posts_and_events_filters_and_space_files_links(self):
+        """
+        Regression test for Option A simplification:
+        1. Home & Feed Type filter bars show strictly 2 concise pills: '📝 Posts' (POSTS)
+           and '📅 Events' (EVENT) — merging General Posts and Community Resources.
+        2. Backend GET /api/feed?subtype=POSTS returns BOTH GENERAL and legacy RESOURCE
+           non-event posts while excluding EVENT posts.
+        3. Space tab bar has 4 clean core tabs (Chat Board, Kudos, Posts, Events) with no
+           separate Files & Links / Resources tab; admin-curated guides & links render inside
+           the Posts tab as a compact Pinned Guides & Links strip.
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+
+        self.assertNotIn('id="gtab-resources"', html)
+        self.assertIn("Pinned Guides &amp; Links", html)
+        self.assertIn("bg-amber-700 text-white shadow-sm transition border border-amber-700", js)
+
+        token = self.get_token("maya@gooddeeds.space")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        st_g, _, b_g = self.make_request("POST", "/api/posts", headers=headers, body={
+            "title": "Neighborhood Update Post",
+            "content": "General update for neighbors.",
+            "post_subtype": "GENERAL",
+        })
+        self.assertEqual(st_g, 201)
+        st_r, _, b_r = self.make_request("POST", "/api/posts", headers=headers, body={
+            "title": "Legacy Resource Guide Post",
+            "content": "Helpful sliding-scale clinic directory.",
+            "post_subtype": "RESOURCE",
+        })
+        self.assertEqual(st_r, 201)
+        st_e, _, b_e = self.make_request("POST", "/api/posts", headers=headers, body={
+            "title": "Scheduled Community Event Post",
+            "content": "Join us Saturday morning!",
+            "post_subtype": "EVENT",
+            "event_date": "2027-03-15",
+        })
+        self.assertEqual(st_e, 201)
+
+        st_fp, _, feed_posts = self.make_request("GET", "/api/feed?subtype=POSTS&limit=50", headers=headers)
+        self.assertEqual(st_fp, 200)
+        post_ids = [item["id"] for item in feed_posts["feed"]]
+        self.assertIn(b_g["item"]["id"], post_ids)
+        self.assertIn(b_r["item"]["id"], post_ids)
+        self.assertNotIn(b_e["item"]["id"], post_ids)
+
+        st_fe, _, feed_events = self.make_request("GET", "/api/feed?subtype=EVENT&limit=50", headers=headers)
+        self.assertEqual(st_fe, 200)
+        event_ids = [item["id"] for item in feed_events["feed"]]
+        self.assertIn(b_e["item"]["id"], event_ids)
+        self.assertNotIn(b_g["item"]["id"], event_ids)
+        self.assertNotIn(b_r["item"]["id"], event_ids)
 
 
 

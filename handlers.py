@@ -4785,6 +4785,8 @@ def _dispatch_api_request(method, path, headers, body_bytes):
         if subtype_param:
             if subtype_param == "EVENT":
                 where_parts.append("(f.item_type = 'POST' AND ((',' || UPPER(COALESCE(f.post_subtype, '')) || ',') LIKE '%,EVENT,%' OR (f.event_date IS NOT NULL AND f.event_date != '')))")
+            elif subtype_param in ("POSTS", "POST"):
+                where_parts.append("(f.item_type = 'POST' AND ((',' || UPPER(COALESCE(f.post_subtype, '')) || ',') NOT LIKE '%,EVENT,%' AND (f.event_date IS NULL OR f.event_date = '')))")
             elif subtype_param == "RESOURCE":
                 where_parts.append("(f.item_type = 'POST' AND ((',' || UPPER(COALESCE(f.post_subtype, '')) || ',') LIKE '%,RESOURCE,%' OR (TRIM(COALESCE(f.post_subtype, '')) = '' AND (f.event_date IS NULL OR f.event_date = '') AND (f.resource_url IS NOT NULL AND f.resource_url != '' AND f.resource_url != '[]'))))")
             elif subtype_param == "GENERAL":

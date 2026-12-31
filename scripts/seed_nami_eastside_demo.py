@@ -54,8 +54,8 @@ def seed_nami_eastside():
                 (
                     "National Alliance on Mental Illness serving Eastern King County — Bellevue, Redmond, Kirkland, "
                     "Issaquah, Bothell, Kenmore & Sammamish. Free peer-led support groups, Family-to-Family & Peer-to-Peer "
-                    "classes, NAMI En Español, Youth Ambassadors, and Eastside resource navigation. "
-                    "Office: 16305 NE 87th St, Suite 122, Redmond, WA • (425) 885-6264."
+                    "classes, safeTALK suicide prevention, NAMI En Español, Youth Ambassadors, and Eastside resource navigation. "
+                    "Office: 16305 NE 87th St, Suite 122, Redmond, WA • (425) 885-6264 • www.namieastside.org"
                 ),
                 json.dumps(["Wellbeing & Care", "Community & Action"]),
                 "/assets/spaces/space-nami.svg",
@@ -173,6 +173,169 @@ def seed_nami_eastside():
 
     # 3. Idempotently insert NAMI Eastside realistic Events, Resources & Kudos
     nami_posts = [
+        {
+            "item_type": "POST",
+            "author_id": elena_id,
+            "recipient_id": None,
+            "title": "2027 NAMI Eastside Annual Member Meeting & Annual Award Nominations",
+            "content": (
+                "Join NAMI Eastside for our 2027 Annual Member Meeting on Saturday, January 30, 2027 at 10:30 AM "
+                "at the Together Center in Redmond. We'll review highlights from 2026, celebrate our NAMI Eastside "
+                "Annual Award winners, and share our 2027 priorities — with snacks and coffee provided!\n\n"
+                "- **Register to Attend:** [Register for the 2027 Annual Member Meeting](https://namieastside.app.neoncrm.com/nx/portal/neonevents/events?path=%2Fportal%2Fevents%2F70297) "
+                "(thank you for registering in advance so we have plenty of snacks and coffee!)\n"
+                "- **Annual Awards:** Know a mental health champion who deserves recognition? "
+                "[Nominate someone for one of NAMI Eastside's Annual Awards](https://forms.gle/dgJpcWPc1ddna2Sv7)"
+            ),
+            "theme": "Community & Action",
+            "post_subtype": "EVENT,RESOURCE",
+            "event_date": "2027-01-30",
+            "event_time": "10:30 AM",
+            "target_audience": "NAMI Eastside Members, Families, Volunteers & Eastside Community",
+            "target_geography": "Together Center, Redmond, WA",
+            "contact_info": "Marc Oommen, Executive Director — Marc@nami-eastside.org | (425) 885-6264 | www.namieastside.org",
+            "category": "Health & Wellness",
+            "resource_url": json.dumps([
+                "https://namieastside.app.neoncrm.com/nx/portal/neonevents/events?path=%2Fportal%2Fevents%2F70297",
+                "https://forms.gle/dgJpcWPc1ddna2Sv7",
+            ]),
+            "extracted_text": (
+                "2027 NAMI Eastside Annual Member Meeting Notice — Saturday, January 30, 2027 at 10:30 AM at the "
+                "Together Center in Redmond, WA. Review 2026 highlights, celebrate NAMI Eastside Annual Award winners, "
+                "and review 2027 priorities. Snacks and coffee provided. Register on NeonCRM: "
+                "https://namieastside.app.neoncrm.com/nx/portal/neonevents/events?path=%2Fportal%2Fevents%2F70297 "
+                "Nominate a mental health champion for NAMI Eastside Annual Awards: https://forms.gle/dgJpcWPc1ddna2Sv7 "
+                "Contact Marc Oommen, Executive Director, Marc@nami-eastside.org, 425-885-6264, www.namieastside.org."
+            ),
+            "created_at": "2026-12-31 16:40:00",
+            "reactions": [(maya_id, "🎉"), (elena_id, "❤️"), (rosa_id, "👏"), (chloe_id, "🌟"), (samir_id, "🙌")],
+        },
+        {
+            "item_type": "POST",
+            "author_id": elena_id,
+            "recipient_id": None,
+            "title": "safeTALK Suicide Prevention Class — NAMI Eastside",
+            "content": (
+                "Join NAMI Eastside for our upcoming safeTALK Suicide Prevention Class. This practical, evidence-based "
+                "workshop helps everyday community members recognize invitations for help and connect people experiencing "
+                "thoughts of suicide to life-saving support.\n\n"
+                "- **Register Online:** [Register for the safeTALK Suicide Prevention Class](https://namieastside.app.neoncrm.com/nx/portal/neonevents/events?path=%2Fportal%2Fevents%2F67961)\n"
+                "- **24/7 Support:** If you or someone you know needs immediate help, call or text **988** anytime (free & confidential)."
+            ),
+            "theme": "Wellbeing & Care",
+            "post_subtype": "EVENT,RESOURCE",
+            "event_date": "",
+            "event_time": "Upcoming 2027 — see registration page for session details",
+            "target_audience": "Eastside Community Members, Caregivers, Youth Allies & Faith/Community Leaders",
+            "target_geography": "Eastern King County (Redmond, Bellevue, Kirkland & Eastside)",
+            "contact_info": "Marc Oommen, Executive Director — Marc@nami-eastside.org | (425) 885-6264 | www.namieastside.org",
+            "category": "Health & Wellness",
+            "resource_url": json.dumps([
+                "https://namieastside.app.neoncrm.com/nx/portal/neonevents/events?path=%2Fportal%2Fevents%2F67961",
+            ]),
+            "extracted_text": (
+                "safeTALK Suicide Prevention Workshop & Class hosted by NAMI Eastside. Evidence-based suicide alertness "
+                "training for Eastern King County community members. Register via NeonCRM: "
+                "https://namieastside.app.neoncrm.com/nx/portal/neonevents/events?path=%2Fportal%2Fevents%2F67961 "
+                "Contact Marc Oommen, Marc@nami-eastside.org, (425) 885-6264, www.namieastside.org."
+            ),
+            "created_at": "2026-12-31 16:30:00",
+            "reactions": [(maya_id, "❤️"), (priya_id, "🙏"), (rosa_id, "👏"), (arthur_id, "🌟")],
+        },
+        {
+            "item_type": "POST",
+            "author_id": maya_id,
+            "recipient_id": None,
+            "title": "\"When Your Adult Child Doesn't Believe They're Sick\" Workshop with Bob Krulish (Feb 2027)",
+            "content": (
+                "Join NAMI Eastside in February 2027 for a dedicated family workshop with Bob Krulish: "
+                "\"When Your Adult Child Doesn't Believe They're Sick.\" Built for parents, families, and caregivers "
+                "seeking compassionate communication tools and practical strategies when a loved one does not recognize "
+                "their mental health condition.\n\n"
+                "- **Details & Registration:** [Register for the Bob Krulish February 2027 Workshop](https://www.theableingmovement.com/nami-eastside-february-2027)"
+            ),
+            "theme": "Wellbeing & Care",
+            "post_subtype": "EVENT,RESOURCE",
+            "event_date": "",
+            "event_time": "February 2027 — see workshop registration page",
+            "target_audience": "Parents, Families & Caregivers of Adult Children",
+            "target_geography": "NAMI Eastside / Eastern King County",
+            "contact_info": "Marc Oommen, Executive Director — Marc@nami-eastside.org | (425) 885-6264 | www.namieastside.org",
+            "category": "Health & Wellness",
+            "resource_url": json.dumps([
+                "https://www.theableingmovement.com/nami-eastside-february-2027",
+            ]),
+            "extracted_text": (
+                "When Your Adult Child Doesn't Believe They're Sick Workshop with Bob Krulish (The Ableing Movement) "
+                "with NAMI Eastside in February 2027. Support for parents and caregivers navigating anosognosia and "
+                "communication with adult children. Register: https://www.theableingmovement.com/nami-eastside-february-2027 "
+                "Contact Marc Oommen, Marc@nami-eastside.org, (425) 885-6264."
+            ),
+            "created_at": "2026-12-31 16:20:00",
+            "reactions": [(elena_id, "❤️"), (rosa_id, "🙏"), (priya_id, "👏"), (arthur_id, "🤗")],
+        },
+        {
+            "item_type": "POST",
+            "author_id": maya_id,
+            "recipient_id": None,
+            "title": "Annual Paint & Sip with a Purpose: \"The World Within Us\" (Benefiting NAMI Eastside)",
+            "content": (
+                "Spend a creative evening in Bellevue supporting NAMI Eastside! Join us on Saturday, February 27, 2027 "
+                "at Viya Contemporary in Bellevue for the Annual Paint & Sip with a Purpose (\"The World Within Us\"), "
+                "hosted in partnership with Whiteflutter, Kizkala, and Viya Contemporary.\n\n"
+                "- **Tickets & Event Details:** [Reserve Your Seat — Annual Paint & Sip with a Purpose | The World Within Us](https://www.tickettailor.com/events/whiteflutter/2550600)"
+            ),
+            "theme": "Community & Action",
+            "post_subtype": "EVENT",
+            "event_date": "2027-02-27",
+            "event_time": "See TicketTailor event page for session times",
+            "target_audience": "Eastside Community, Art Lovers & NAMI Eastside Supporters",
+            "target_geography": "Viya Contemporary, Bellevue, WA",
+            "contact_info": "NAMI Eastside (with Whiteflutter, Kizkala & Viya Contemporary) — Marc@nami-eastside.org | (425) 885-6264",
+            "category": "Arts, Culture & Recreation",
+            "resource_url": json.dumps([
+                "https://www.tickettailor.com/events/whiteflutter/2550600",
+            ]),
+            "extracted_text": (
+                "Annual Paint & Sip with a Purpose: The World Within Us on Saturday, February 27, 2027 in Bellevue at "
+                "Viya Contemporary in support of NAMI Eastside, in partnership with Whiteflutter, Kizkala, and Viya "
+                "Contemporary. Reserve your seat on TicketTailor: https://www.tickettailor.com/events/whiteflutter/2550600 "
+                "Contact Marc Oommen, Marc@nami-eastside.org, (425) 885-6264."
+            ),
+            "created_at": "2026-12-31 16:10:00",
+            "reactions": [(chloe_id, "🎨"), (rosa_id, "❤️"), (samir_id, "🎉"), (elena_id, "🌟")],
+        },
+        {
+            "item_type": "POST",
+            "author_id": chloe_id,
+            "recipient_id": None,
+            "title": "2027 NAMI Eastside Youth Mental Health Conference",
+            "content": (
+                "NAMI Eastside's 2027 Youth Mental Health Conference is on the horizon! Students, parents, counselors, "
+                "and educators across Bellevue, Redmond, Kirkland, Issaquah, Bothell, and Sammamish are invited to "
+                "participate in youth-led conversations, wellness workshops, and community resource connections.\n\n"
+                "- **More Information & Flyer Details:** Visit [www.namieastside.org](https://www.namieastside.org/) "
+                "or reach out to Marc Oommen at Marc@nami-eastside.org or (425) 885-6264."
+            ),
+            "theme": "Community & Action",
+            "post_subtype": "EVENT,RESOURCE",
+            "event_date": "",
+            "event_time": "2027 — Contact NAMI Eastside for flyer & schedule",
+            "target_audience": "Eastside Youth, High School & College Students, Parents & Educators",
+            "target_geography": "Eastern King County (Bellevue, Redmond, Kirkland, Issaquah & Sammamish)",
+            "contact_info": "Marc Oommen, Executive Director — Marc@nami-eastside.org | (425) 885-6264 | www.namieastside.org",
+            "category": "Youth & Mentorship",
+            "resource_url": json.dumps([
+                "https://www.namieastside.org/",
+            ]),
+            "extracted_text": (
+                "2027 Youth Mental Health Conference hosted by NAMI Eastside for Eastside students, teens, parents, "
+                "and educators. Contact Marc Oommen, Executive Director, Marc@nami-eastside.org, (425) 885-6264, "
+                "www.namieastside.org."
+            ),
+            "created_at": "2026-12-31 16:00:00",
+            "reactions": [(maya_id, "🌟"), (elena_id, "👏"), (samir_id, "❤️"), (rosa_id, "🎉")],
+        },
         {
             "item_type": "POST",
             "author_id": elena_id,
@@ -359,6 +522,11 @@ def seed_nami_eastside():
             )
             item_id = int(cur.lastrowid)
         cur.execute("INSERT OR IGNORE INTO item_groups (item_id, group_id) VALUES (?, ?)", (item_id, nami_gid))
+        for reactor_uid, emoji in p.get("reactions", []):
+            cur.execute(
+                "INSERT OR IGNORE INTO reactions (item_id, user_id, emoji) VALUES (?, ?, ?)",
+                (item_id, reactor_uid, emoji),
+            )
 
     # 4. Public Kudos inside NAMI Eastside (demonstrating volunteer recognition & retention)
     nami_kudos = [
@@ -405,6 +573,51 @@ def seed_nami_eastside():
 
     # 5. Curated Space Resources (`group_resources`) for NAMI Eastside Resources Tab
     curated_res = [
+        (
+            "Register: 2027 NAMI Eastside Annual Member Meeting (Jan 30, Together Center Redmond)",
+            "https://namieastside.app.neoncrm.com/nx/portal/neonevents/events?path=%2Fportal%2Fevents%2F70297",
+            "LINK",
+            "Community & Action",
+            "2027-01-30",
+            elena_id,
+            "Official NeonCRM registration for the 2027 NAMI Eastside Annual Member Meeting on Saturday, Jan 30, 2027 at 10:30 AM at the Together Center in Redmond (2026 highlights, Annual Awards, 2027 priorities, snacks & coffee).",
+        ),
+        (
+            "Nominate a Mental Health Champion — 2027 NAMI Eastside Annual Awards",
+            "https://forms.gle/dgJpcWPc1ddna2Sv7",
+            "LINK",
+            "Community & Action",
+            "2027-01-30",
+            elena_id,
+            "Official Google Form to nominate a mental health champion for one of NAMI Eastside's 2027 Annual Awards.",
+        ),
+        (
+            "Register: safeTALK Suicide Prevention Class (NAMI Eastside)",
+            "https://namieastside.app.neoncrm.com/nx/portal/neonevents/events?path=%2Fportal%2Fevents%2F67961",
+            "LINK",
+            "Wellbeing & Care",
+            None,
+            elena_id,
+            "Official NeonCRM registration page for NAMI Eastside's upcoming safeTALK Suicide Prevention Class.",
+        ),
+        (
+            "Workshop with Bob Krulish: \"When Your Adult Child Doesn't Believe They're Sick\" (Feb 2027)",
+            "https://www.theableingmovement.com/nami-eastside-february-2027",
+            "LINK",
+            "Wellbeing & Care",
+            None,
+            maya_id,
+            "Information and registration for NAMI Eastside's February 2027 workshop with Bob Krulish (The Ableing Movement): When Your Adult Child Doesn't Believe They're Sick.",
+        ),
+        (
+            "Reserve Your Seat: Annual Paint & Sip with a Purpose — \"The World Within Us\" (Feb 27, Bellevue)",
+            "https://www.tickettailor.com/events/whiteflutter/2550600",
+            "LINK",
+            "Community & Action",
+            "2027-02-27",
+            maya_id,
+            "TicketTailor registration for the Feb 27, 2027 Annual Paint & Sip with a Purpose benefiting NAMI Eastside at Viya Contemporary in Bellevue (in partnership with Whiteflutter, Kizkala & Viya Contemporary).",
+        ),
         (
             "NAMI Eastside 2027 Resource Navigation & Clinic Directory",
             _make_txt_data_uri("NAMI_Eastside_Resource_Navigation_Directory_2027.txt", nav_guide_text),
@@ -458,6 +671,12 @@ def seed_nami_eastside():
 
     # 6. Realistic NAMI Eastside Space Chat Board Messages
     chat_msgs = [
+        (
+            elena_id,
+            "📢 Happy New Year, NAMI Eastside! Mark your calendars for our 2027 Annual Member Meeting on Sat, Jan 30 at 10:30 AM at the Together Center in Redmond — register in the Events tab and nominate a mental health champion for our Annual Awards! We also posted registration links for safeTALK Suicide Prevention, Bob Krulish's Feb workshop, the 2027 Youth Mental Health Conference, and our Feb 27 Paint & Sip fundraiser at Viya Contemporary in Bellevue.",
+            "2026-12-31 16:45:00",
+            1,
+        ),
         (
             elena_id,
             "Welcome to our NAMI Eastside Space! Our Winter 2027 Family-to-Family (Bellevue/Zoom) and Peer-to-Peer (Kirkland) classes are now posted in the Events tab. Feel free to share with Eastside neighbors!",

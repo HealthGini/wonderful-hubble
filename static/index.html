@@ -422,9 +422,8 @@
                 <span class="text-xs font-black uppercase tracking-wider text-amber-800 shrink-0 flex items-center gap-1 pr-1">
                   <span>Type:</span>
                 </span>
-                <button type="button" onclick="filterLandingByFormat('GENERAL')" class="landing-format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📝 General Posts</button>
-                <button type="button" onclick="filterLandingByFormat('EVENT')" class="landing-format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📅 Community Events</button>
-                <button type="button" onclick="filterLandingByFormat('RESOURCE')" class="landing-format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📚 Community Resources</button>
+                <button type="button" onclick="filterLandingByFormat('POSTS')" class="landing-format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📝 Posts</button>
+                <button type="button" onclick="filterLandingByFormat('EVENT')" class="landing-format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📅 Events</button>
               </div>
             </div>
           </div>
@@ -579,9 +578,8 @@
               <span class="text-xs font-black uppercase tracking-wider text-amber-800 shrink-0 flex items-center gap-1 pr-1">
                 <span>Type:</span>
               </span>
-              <button type="button" onclick="filterByFormat('GENERAL')" class="format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📝 General Posts</button>
-              <button type="button" onclick="filterByFormat('EVENT')" class="format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📅 Community Events</button>
-              <button type="button" onclick="filterByFormat('RESOURCE')" class="format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📚 Community Resources</button>
+              <button type="button" onclick="filterByFormat('POSTS')" class="format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📝 Posts</button>
+              <button type="button" onclick="filterByFormat('EVENT')" class="format-pill px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60">📅 Events</button>
             </div>
           </div>
         </div>
@@ -697,9 +695,6 @@
               <button onclick="switchGroupTab('events')" id="gtab-events" class="gtab-btn px-5 py-3.5 font-black text-lg border-b-4 border-transparent text-stone-500 hover:text-stone-800 transition touch-target shrink-0">
                 📅 Events
               </button>
-              <button onclick="switchGroupTab('resources')" id="gtab-resources" class="gtab-btn px-5 py-3.5 font-black text-lg border-b-4 border-transparent text-stone-500 hover:text-stone-800 transition touch-target shrink-0">
-                📚 Resources
-              </button>
               <button onclick="switchGroupTab('hours')" id="gtab-hours" class="hidden gtab-btn px-5 py-3.5 font-black text-lg border-b-4 border-transparent text-stone-500 hover:text-stone-800 transition touch-target shrink-0 inline-flex items-center gap-2">
                 <span>✅ Service Hours</span>
                 <span id="gtab-hours-badge" class="hidden px-2 py-0.5 rounded-full text-xs font-black bg-amber-700 text-white">0</span>
@@ -752,8 +747,17 @@
         <div id="group-kudos-list" class="space-y-6"></div>
       </div>
 
-      <!-- Tab Content 3: Space Posts -->
+      <!-- Tab Content 3: Space Posts (with Pinned Guides & Links when present) -->
       <div id="gcontent-posts" class="hidden space-y-6 animate-fadeIn">
+        <div id="group-pinned-resources-section" class="hidden bg-white p-5 sm:p-6 rounded-3xl border border-teal-200/80 shadow-xs space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-base sm:text-lg font-black text-stone-900 flex items-center gap-2">
+              <span>📌</span><span>Pinned Guides &amp; Links</span>
+            </h3>
+            <span class="text-xs font-semibold text-stone-500">Quick links &amp; downloadable guides for this Space</span>
+          </div>
+          <div id="group-resources-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+        </div>
         <div id="group-posts-list" class="space-y-6"></div>
       </div>
 
@@ -762,17 +766,12 @@
         <div id="group-events-list" class="space-y-6"></div>
       </div>
 
-      <!-- Tab Content 4: Public Member Roster -->
+      <!-- Tab Content 5: Public Member Roster -->
       <div id="gcontent-roster" class="hidden space-y-6 animate-fadeIn">
         <div class="flex items-center justify-between pb-2">
           <h2 class="text-2xl font-black text-stone-900">👥 Members List</h2>
         </div>
         <div id="group-roster-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"></div>
-      </div>
-
-      <!-- Tab Content 5: Space Resources -->
-      <div id="gcontent-resources" class="hidden space-y-8 animate-fadeIn">
-        <div id="group-resources-list" class="flex flex-col space-y-4"></div>
       </div>
 
       <!-- Tab Content 6: Space Admin Service Hours Verification Queue -->
@@ -1353,8 +1352,8 @@
             <span id="create-post-step-badge" class="px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-extrabold text-xs">Step 1 of 2 • Compose</span>
             <span id="create-post-space-context-badge" class="hidden px-3 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200 font-extrabold text-xs"></span>
           </div>
-          <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight pt-1">Share Story, Event or Resource</h1>
-          <p class="text-slate-500 font-medium text-sm">Publish public announcements, inspiring experiences, upcoming events, and reusable community guides.</p>
+          <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight pt-1">Share a Post or Event</h1>
+          <p class="text-slate-500 font-medium text-sm">Share an update, guide, helpful link, flyer, or upcoming event with your community.</p>
         </div>
         <button type="button" id="btn-dismiss-create-post" onclick="closeModal('modal-post')" class="absolute top-4 right-4 sm:static w-10 h-10 rounded-full flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 text-xl font-black transition touch-target shrink-0" aria-label="Close post composer" title="Cancel and go back">✕</button>
       </div>
@@ -1363,21 +1362,23 @@
       <div id="post-step-1" class="space-y-6">
         <!-- Card 1: Essentials & Rich Story Editor -->
         <div class="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm space-y-6">
-          <!-- Multi-Select Post Type Checkboxes -->
+          <!-- Post Type Selector (Post vs Event) -->
           <div id="post-subtype-selector">
-            <label class="block font-bold text-slate-700 text-sm mb-1">Post Type(s) <span class="text-red-500">*</span> <span class="text-slate-400 font-normal text-xs">(Select all that apply — e.g. Event + Resource, or General Post + Resource)</span></label>
-            <div class="flex flex-wrap gap-3 pt-1">
-              <label class="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-indigo-50/60 cursor-pointer font-bold text-sm text-slate-700 transition shadow-2xs">
-                <input type="checkbox" id="post-subtype-chk-general" name="post_subtype" value="GENERAL" checked onchange="togglePostSubtype(this)" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500">
-                <span>📝 General Post</span>
+            <label class="block font-bold text-slate-700 text-sm mb-1">Post Type <span class="text-red-500">*</span></label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <label class="flex items-start gap-2.5 px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-indigo-50/60 cursor-pointer transition shadow-2xs">
+                <input type="radio" id="post-subtype-chk-general" name="post_subtype" value="GENERAL" checked onchange="togglePostSubtype(this)" class="mt-0.5 w-4 h-4 text-indigo-600 focus:ring-indigo-500 shrink-0">
+                <span>
+                  <span class="block font-bold text-sm text-slate-800">📝 Post</span>
+                  <span class="block text-xs font-medium text-slate-500">Updates, questions, guides, helpful links, or flyers</span>
+                </span>
               </label>
-              <label class="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-rose-50/60 cursor-pointer font-bold text-sm text-slate-700 transition shadow-2xs">
-                <input type="checkbox" id="post-subtype-chk-event" name="post_subtype" value="EVENT" onchange="togglePostSubtype(this)" class="w-4 h-4 rounded text-rose-600 focus:ring-rose-500">
-                <span>📅 Community Event</span>
-              </label>
-              <label class="inline-flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-teal-50/60 cursor-pointer font-bold text-sm text-slate-700 transition shadow-2xs">
-                <input type="checkbox" id="post-subtype-chk-resource" name="post_subtype" value="RESOURCE" onchange="togglePostSubtype(this)" class="w-4 h-4 rounded text-teal-600 focus:ring-teal-500">
-                <span>📚 Community Resource</span>
+              <label class="flex items-start gap-2.5 px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-rose-50/60 cursor-pointer transition shadow-2xs">
+                <input type="radio" id="post-subtype-chk-event" name="post_subtype" value="EVENT" onchange="togglePostSubtype(this)" class="mt-0.5 w-4 h-4 text-rose-600 focus:ring-rose-500 shrink-0">
+                <span>
+                  <span class="block font-bold text-sm text-slate-800">📅 Event</span>
+                  <span class="block text-xs font-medium text-slate-500">Scheduled date &amp; time; shows in Events &amp; calendar</span>
+                </span>
               </label>
             </div>
           </div>
@@ -1577,11 +1578,7 @@
             </div>
           </div>
 
-          <!-- Gentle Smart Nudge to Optionally Dual-Tag as Community Resource -->
-          <div id="post-resource-nudge" class="hidden px-4 py-3 rounded-2xl bg-teal-50/90 border border-teal-200 flex flex-wrap items-center justify-between gap-2.5 text-xs animate-fadeIn">
-            <span class="font-semibold text-teal-950">💡 Sharing a reusable guide, article, or flyer? You can also list this under <strong>📚 Community Resources</strong>.</span>
-            <button type="button" id="btn-enable-resource-tag-nudge" onclick="enablePostResourceTagFromNudge()" class="rte-toolbar-btn px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs shadow-2xs transition shrink-0">+ Also Tag as 📚 Community Resource</button>
-          </div>
+          <p class="text-xs font-medium text-slate-500">📎 Attached files and links appear directly on your post card.</p>
         </div>
 
         <!-- Bottom Action Bar -->

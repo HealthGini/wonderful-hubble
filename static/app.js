@@ -2243,9 +2243,8 @@ function renderSearchResultsToolbar(count, isLanding = false) {
   const typeFilter = isLanding ? landingTypeFilter : currentTypeFilter;
 
   const activeChips = [];
-  if (formatFilter === "RESOURCE") activeChips.push("📚 Community Resources");
-  else if (formatFilter === "EVENT") activeChips.push("📅 Community Events");
-  else if (formatFilter === "GENERAL") activeChips.push("📝 General Posts");
+  if (formatFilter === "EVENT") activeChips.push("📅 Events");
+  else if (formatFilter === "POSTS" || formatFilter === "GENERAL" || formatFilter === "RESOURCE") activeChips.push("📝 Posts");
   if (categoryFilter) activeChips.push(`🏷️ ${escapeHtml(categoryFilter)}`);
   if (typeFilter === "KUDOS") activeChips.push("🌟 Kudos Only");
   else if (typeFilter === "POST" && !formatFilter) activeChips.push("📝 Posts Only");
@@ -2318,15 +2317,10 @@ window.getItemSubtypes = getItemSubtypes;
 
 function renderSubtypeBadgesHtml(subtypes) {
   const list = (Array.isArray(subtypes) && subtypes.length > 0) ? subtypes : ["GENERAL"];
-  return list.map(st => {
-    if (st === "EVENT") {
-      return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-rose-50 text-rose-800 border border-rose-200/80">📅 Community Event</span>`;
-    }
-    if (st === "RESOURCE") {
-      return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-teal-50 text-teal-800 border border-teal-200/80">📚 Community Resource</span>`;
-    }
-    return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-indigo-50 text-indigo-800 border border-indigo-200/80">📝 General Post</span>`;
-  }).join("");
+  if (list.includes("EVENT")) {
+    return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-rose-50 text-rose-800 border border-rose-200/80">📅 Event</span>`;
+  }
+  return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-indigo-50 text-indigo-800 border border-indigo-200/80">📝 Post</span>`;
 }
 window.renderSubtypeBadgesHtml = renderSubtypeBadgesHtml;
 
@@ -3120,7 +3114,7 @@ function filterByFormat(fmt) {
   document.querySelectorAll(".format-pill").forEach(el => {
     const onclickAttr = el.getAttribute("onclick") || "";
     if (currentFormatFilter !== "" && onclickAttr.includes(`'${currentFormatFilter}'`)) {
-      el.className = "format-pill shrink-0 px-3 py-1 rounded-xl font-bold text-xs bg-amber-500 text-white shadow-sm transition border border-amber-500";
+      el.className = "format-pill shrink-0 px-3 py-1 rounded-xl font-bold text-xs bg-amber-700 text-white shadow-sm transition border border-amber-700";
     } else {
       el.className = "format-pill shrink-0 px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60";
     }
@@ -3790,33 +3784,13 @@ function getSelectedPostSubtypes() {
 window.getSelectedPostSubtypes = getSelectedPostSubtypes;
 
 function updatePostResourceNudge() {
+  // Posts & Resources are unified into a single Post type; attachments automatically appear in Space Files & Links.
   const nudgeEl = document.getElementById("post-resource-nudge");
-  if (!nudgeEl) return;
-  const resCheckbox = document.getElementById("post-subtype-chk-resource")
-    || document.querySelector("input[name='post_subtype'][value='RESOURCE']");
-  const isResourceChecked = Boolean(resCheckbox && resCheckbox.checked);
-
-  const hasLink = Array.from(document.querySelectorAll(".post-link-input"))
-    .some(inp => inp && inp.value && inp.value.trim().length > 0);
-  const fileInput = document.getElementById("post-file-input");
-  const hasFiles = Boolean(fileInput && fileInput.files && fileInput.files.length > 0);
-
-  if ((hasLink || hasFiles) && !isResourceChecked) {
-    nudgeEl.classList.remove("hidden");
-  } else {
-    nudgeEl.classList.add("hidden");
-  }
+  if (nudgeEl) nudgeEl.classList.add("hidden");
 }
 window.updatePostResourceNudge = updatePostResourceNudge;
 
 function enablePostResourceTagFromNudge() {
-  const resCheckbox = document.getElementById("post-subtype-chk-resource")
-    || document.querySelector("input[name='post_subtype'][value='RESOURCE']");
-  if (resCheckbox) {
-    resCheckbox.checked = true;
-    togglePostSubtype(resCheckbox);
-    showToast("📚 Tagged as Community Resource too!");
-  }
   updatePostResourceNudge();
 }
 window.enablePostResourceTagFromNudge = enablePostResourceTagFromNudge;
@@ -3831,19 +3805,20 @@ function togglePostSubtype(triggerOrValue) {
       const norm = normalizeSingleSubtypeToken(tok);
       if (norm) requested.add(norm);
     });
-    if (requested.size === 0) requested.add("GENERAL");
-    explicitSubtypes = CANONICAL_POST_SUBTYPES.filter(s => requested.has(s));
+    const wantEvent = requested.has("EVENT");
+    const targetMode = wantEvent ? "EVENT" : "GENERAL";
+    explicitSubtypes = [targetMode];
     if (allBoxes.length > 0) {
       allBoxes.forEach(box => {
         const norm = normalizeSingleSubtypeToken(box.value);
-        box.checked = requested.has(norm);
+        box.checked = (norm === targetMode);
       });
     }
   } else if (triggerOrValue && typeof triggerOrValue === "object" && triggerOrValue.tagName === "INPUT") {
     const currentlyChecked = allBoxes.filter(b => b.checked);
     if (currentlyChecked.length === 0) {
       triggerOrValue.checked = true;
-      showToast("Please keep at least one Post Type selected.");
+      showToast("Please keep a Post Type selected.");
     }
   }
 
@@ -3859,7 +3834,6 @@ function togglePostSubtype(triggerOrValue) {
   const contactBox = document.getElementById("post-contact-box");
   const contactBadge = document.getElementById("post-contact-event-resource-badge");
   const isEvent = selectedSubtypes.includes("EVENT");
-  const isResource = selectedSubtypes.includes("RESOURCE");
 
   if (container) {
     if (isEvent) {
@@ -3875,7 +3849,7 @@ function togglePostSubtype(triggerOrValue) {
   }
 
   if (discoveryCard) {
-    if (isEvent || isResource) {
+    if (isEvent) {
       discoveryCard.classList.remove("border-slate-200/90", "bg-white");
       discoveryCard.classList.add("border-indigo-300", "bg-indigo-50/30", "ring-2", "ring-indigo-100");
     } else {
@@ -3884,27 +3858,21 @@ function togglePostSubtype(triggerOrValue) {
     }
   }
   if (discoveryBadge) {
-    if (isEvent && isResource) {
-      discoveryBadge.textContent = "⭐ Recommended for Events & Resources";
-      discoveryBadge.classList.remove("hidden");
-    } else if (isEvent) {
-      discoveryBadge.textContent = "⭐ Recommended for Community Events";
-      discoveryBadge.classList.remove("hidden");
-    } else if (isResource) {
-      discoveryBadge.textContent = "⭐ Recommended for Community Resources";
+    if (isEvent) {
+      discoveryBadge.textContent = "⭐ Recommended for Events";
       discoveryBadge.classList.remove("hidden");
     } else {
       discoveryBadge.classList.add("hidden");
     }
   }
   if (discoverySubtitle) {
-    discoverySubtitle.textContent = (isEvent || isResource)
-      ? "People searching for events or resources rely on category, area, and contact details to participate and reach you."
+    discoverySubtitle.textContent = isEvent
+      ? "People searching for events rely on category, area, and contact details to attend and reach you."
       : "Adding a category, audience, area, and contact helps community members discover this in search and know how to connect.";
   }
 
   if (contactBox) {
-    if (isEvent || isResource) {
+    if (isEvent) {
       contactBox.classList.remove("border-slate-200", "bg-slate-50/70");
       contactBox.classList.add("border-indigo-300", "bg-indigo-50/70", "ring-2", "ring-indigo-100");
     } else {
@@ -3913,7 +3881,7 @@ function togglePostSubtype(triggerOrValue) {
     }
   }
   if (contactBadge) {
-    if (isEvent || isResource) {
+    if (isEvent) {
       contactBadge.classList.remove("hidden");
     } else {
       contactBadge.classList.add("hidden");
@@ -4475,11 +4443,11 @@ window.openSpaceEventPostModal = openSpaceEventPostModal;
 
 function openSpaceResourcePostModal() {
   if (!currentUser) {
-    showToast("Please log in to share resources.");
+    showToast("Please log in to share files or links.");
     openModal("modal-login");
     return;
   }
-  openCreatePostPage({ subtype: "RESOURCE" });
+  openCreatePostPage({ subtype: "GENERAL" });
 }
 window.openSpaceResourcePostModal = openSpaceResourcePostModal;
 
@@ -5178,17 +5146,18 @@ async function toggleGroupMembership(gid, action) {
 }
 
 function switchGroupTab(tabName) {
-  ["chat", "kudos", "posts", "events", "roster", "resources", "hours"].forEach(t => {
+  const resolvedTab = (tabName === "resources") ? "posts" : tabName;
+  ["chat", "kudos", "posts", "events", "roster", "hours"].forEach(t => {
     const btn = document.getElementById(`gtab-${t}`);
     const box = document.getElementById(`gcontent-${t}`);
     if (box) {
-      if (t === tabName) box.classList.remove("hidden");
+      if (t === resolvedTab) box.classList.remove("hidden");
       else box.classList.add("hidden");
     }
     if (btn) {
       const keepHidden = (t === "hours" && btn.classList.contains("hidden"));
       const extraFlex = t === "hours" ? " inline-flex items-center gap-2" : "";
-      if (t === tabName) {
+      if (t === resolvedTab) {
         btn.className = `${keepHidden ? "hidden " : ""}gtab-btn px-5 py-3.5 font-black text-lg border-b-4 border-amber-600 text-amber-800 transition touch-target shrink-0${extraFlex}`;
       } else {
         btn.className = `${keepHidden ? "hidden " : ""}gtab-btn px-5 py-3.5 font-black text-lg border-b-4 border-transparent text-stone-500 hover:text-stone-800 transition touch-target shrink-0${extraFlex}`;
@@ -5198,20 +5167,19 @@ function switchGroupTab(tabName) {
 
   const membersHeaderBtn = document.getElementById("btn-space-members-link");
   if (membersHeaderBtn) {
-    if (tabName === "roster") {
+    if (resolvedTab === "roster") {
       membersHeaderBtn.className = "px-4 py-2.5 bg-amber-700 text-white border border-amber-800 font-extrabold text-sm rounded-2xl shadow-sm transition touch-target inline-flex items-center gap-1.5";
     } else {
       membersHeaderBtn.className = "px-4 py-2.5 bg-stone-100 hover:bg-amber-100/80 text-stone-800 hover:text-amber-950 border border-stone-300 font-extrabold text-sm rounded-2xl shadow-xs transition touch-target inline-flex items-center gap-1.5";
     }
   }
 
-  if (tabName === "chat") renderGroupChatList();
-  if (tabName === "kudos") renderGroupKudos();
-  if (tabName === "posts") renderGroupPosts();
-  if (tabName === "events") renderGroupEvents();
-  if (tabName === "roster") renderGroupRoster();
-  if (tabName === "resources") renderGroupResources();
-  if (tabName === "hours") loadGroupServiceHours(activeGroupId);
+  if (resolvedTab === "chat") renderGroupChatList();
+  if (resolvedTab === "kudos") renderGroupKudos();
+  if (resolvedTab === "posts") renderGroupPosts();
+  if (resolvedTab === "events") renderGroupEvents();
+  if (resolvedTab === "roster") renderGroupRoster();
+  if (resolvedTab === "hours") loadGroupServiceHours(activeGroupId);
 }
 
 async function renderGroupKudos() {
@@ -5255,25 +5223,27 @@ async function renderGroupPosts() {
   const container = document.getElementById("group-posts-list");
   if (!container || !activeGroupId) return;
   const parent = container.parentNode;
+  const pinnedSec = document.getElementById("group-pinned-resources-section");
   if (parent) {
     let banner = document.getElementById("group-posts-creation-banner");
     if (!banner) {
       banner = document.createElement("div");
       banner.id = "group-posts-creation-banner";
-      parent.insertBefore(banner, container);
+      parent.insertBefore(banner, pinnedSec || container);
     }
     const spaceName = escapeHtml(activeGroupData ? activeGroupData.name : 'this space');
     banner.className = "bg-gradient-to-r from-indigo-600/10 via-white to-indigo-600/10 p-6 rounded-3xl border border-indigo-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 mb-6";
     banner.innerHTML = `
       <div class="space-y-1 text-center sm:text-left">
         <h3 class="text-lg font-black text-slate-900">Share with Space Members</h3>
-        <p class="text-sm font-medium text-slate-600">Post discussions, stories, or resources to ${spaceName}.</p>
+        <p class="text-sm font-medium text-slate-600">Share updates, guides, helpful links, or files with ${spaceName}.</p>
       </div>
       <button onclick="openModal('modal-post')" class="px-6 py-3 rounded-2xl font-black text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white shadow-md transition touch-target flex items-center space-x-2 shrink-0">
         <span>✍️ + Share Space Post</span>
       </button>
     `;
   }
+  renderGroupResources();
   container.innerHTML = `<p class="text-stone-500 font-bold text-center py-8">Loading Posts...</p>`;
   try {
     const data = await apiFetch(`/feed?group_id=${activeGroupId}&filter_type=POST&exclude_subtype=EVENT`);
@@ -5702,159 +5672,53 @@ function formatResourceSummary(item) {
 window.formatResourceSummary = formatResourceSummary;
 
 async function renderGroupResources() {
+  const section = document.getElementById("group-pinned-resources-section");
   const container = document.getElementById("group-resources-list");
   if (!container || !activeGroupData) return;
 
-  const parent = container.parentNode;
-  if (parent) {
-    let banner = document.getElementById("group-resources-creation-banner");
-    if (!banner) {
-      banner = document.createElement("div");
-      banner.id = "group-resources-creation-banner";
-      parent.insertBefore(banner, container);
-    }
-    const spaceName = activeGroupData ? activeGroupData.name : 'this space';
-    banner.className = "bg-gradient-to-r from-emerald-500/10 via-white to-teal-500/10 p-6 rounded-3xl border border-emerald-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 mb-6";
-    banner.innerHTML = `
-      <div class="space-y-1 text-center sm:text-left">
-        <h3 class="text-lg font-black text-slate-900">Share &amp; Discover Space Resources</h3>
-        <p class="text-sm font-medium text-slate-600">Share helpful guides, links, PDFs, or reference materials in ${spaceName}.</p>
-      </div>
-      <button onclick="openSpaceResourcePostModal()" class="px-6 py-3 rounded-2xl font-black text-sm bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-md transition touch-target flex items-center space-x-2 shrink-0">
-        <span>📚 + Share Space Resources</span>
-      </button>
-    `;
-  }
-
-  container.className = "flex flex-col space-y-4";
-  container.innerHTML = `<p class="text-stone-500 font-bold text-center py-8">Loading space resources and attachments...</p>`;
-
-  let feedItems = [];
-  try {
-    const res = await apiFetch("/feed?group_id=" + activeGroupData.id);
-    if (res && res.feed) {
-      feedItems = res.feed;
-    }
-  } catch (err) {
-    console.error("Failed to fetch space feed for resources:", err);
-  }
-
-  const unifiedList = [];
-
-  // 1. Admin-curated resources
-  const res_curated = activeGroupData.resources || [];
-  res_curated.forEach((r, idx) => {
-    const cacheKey = `group_res_${activeGroupData.id}_${idx}`;
-    const filename = `resource_${activeGroupData.id}_${idx}`;
-    unifiedList.push({
-      url: r.url,
-      cacheKey: cacheKey,
-      filename: filename,
-      theme: r.theme || "Community Resources",
-      title: r.title || "Resource",
-      description: r.description || "",
-      extracted_text: r.extracted_text || "",
-      meta: `Curated by ${r.added_by_name || "Admin"}`,
-      isAdmin: true
-    });
-  });
-
-  // 2. Post / Kudos attachments and Resource-tagged posts
-  feedItems.forEach(item => {
-    const isResourcePost = item.item_type === "POST" && getItemSubtypes(item).includes("RESOURCE");
-    if (!item.resource_url) {
-      if (isResourcePost) {
-        const cacheKey = `resource_post_${item.id}`;
-        const filename = `resource_post_${item.id}`;
-        const postTitle = item.title || (item.content ? (item.content.length > 80 ? item.content.substring(0, 80) + "..." : item.content) : "Untitled Resource");
-        const authorName = item.author_name || "Anonymous";
-        const dateStr = item.created_at ? ` • ${item.created_at}` : "";
-        unifiedList.push({
-          url: `/#/post/${item.id}`,
-          cacheKey: cacheKey,
-          filename: filename,
-          theme: item.theme || "Community Resource",
-          title: `From post: ${postTitle}`,
-          description: "",
-          content: item.content || "",
-          extracted_text: item.extracted_text || "",
-          meta: `Shared by ${authorName}${dateStr}`,
-          isAdmin: false
-        });
-      }
-      return;
-    }
-    let urls = [];
-    const resUrlStr = String(item.resource_url || "").trim();
-    if (resUrlStr) {
-      try {
-        if (resUrlStr.startsWith("[")) {
-          urls = JSON.parse(resUrlStr);
-        } else {
-          urls = resUrlStr.split("\n").map(u => u.trim()).filter(Boolean);
-        }
-      } catch (e) {
-        urls = [resUrlStr];
-      }
-    }
-    if (Array.isArray(urls)) {
-      urls.forEach((u, idx) => {
-        if (!u) return;
-        const cacheKey = `attachment_${item.id}_${idx}`;
-        const filename = `attachment_${item.id}_${idx}`;
-        const isKudos = item.item_type === "KUDOS";
-        const fromPrefix = isKudos ? "From kudos: " : "From post: ";
-        const postTitle = item.title || (item.content ? (item.content.length > 80 ? item.content.substring(0, 80) + "..." : item.content) : "Untitled Post");
-        const descText = fromPrefix + postTitle;
-        const authorName = item.author_name || "Anonymous";
-        const dateStr = item.created_at ? ` • ${item.created_at}` : "";
-        unifiedList.push({
-          url: u,
-          cacheKey: cacheKey,
-          filename: filename,
-          theme: item.theme || (isKudos ? "Kudos Attachment" : "Post Attachment"),
-          title: descText,
-          description: "",
-          content: item.content || "",
-          extracted_text: item.extracted_text || "",
-          meta: `Shared by ${authorName}${dateStr}`,
-          isAdmin: false
-        });
-      });
-    }
-  });
-
-  if (unifiedList.length === 0) {
-    container.innerHTML = `<p class="text-stone-400 font-bold text-center py-8 text-lg">No resources or attachments associated with this space yet.</p>`;
+  const curated = Array.isArray(activeGroupData.resources) ? activeGroupData.resources : [];
+  if (curated.length === 0) {
+    if (section) section.classList.add("hidden");
+    container.innerHTML = "";
     return;
   }
 
+  if (section) section.classList.remove("hidden");
   window._attachmentCache = window._attachmentCache || {};
 
-  container.innerHTML = unifiedList.map((item, idx) => {
-    window._attachmentCache[item.cacheKey] = item.url;
-    const summary = formatResourceSummary(item);
-    const descHtml = summary ? `<p class="text-stone-600 font-medium text-sm pt-1 line-clamp-2 leading-relaxed break-words">${escapeHtml(summary)}</p>` : "";
-    const badgeStyle = item.isAdmin
-      ? "bg-teal-50 text-teal-800 border-teal-200"
-      : "bg-indigo-50 text-indigo-700 border-indigo-200";
-
+  container.className = "grid grid-cols-1 md:grid-cols-2 gap-3";
+  container.innerHTML = curated.map((r, idx) => {
+    const cacheKey = `group_res_${activeGroupData.id}_${idx}`;
+    const filename = `resource_${activeGroupData.id}_${idx}`;
+    window._attachmentCache[cacheKey] = r.url;
+    const itemObj = {
+      url: r.url,
+      theme: r.theme || "Community Resource",
+      title: r.title || "Pinned Link",
+      description: r.description || "",
+      extracted_text: r.extracted_text || "",
+      meta: `Pinned by ${r.added_by_name || "Space Admin"}`
+    };
+    const summary = formatResourceSummary(itemObj);
+    const descHtml = summary
+      ? `<p class="text-stone-600 font-medium text-xs line-clamp-2 leading-relaxed break-words">${escapeHtml(summary)}</p>`
+      : "";
     return `
-    <div class="gd-surface-card p-6 sm:p-7 space-y-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div class="space-y-2 flex-1 min-w-0">
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="px-3.5 py-1 font-black text-xs rounded-full border ${badgeStyle}">${escapeHtml(item.theme)}</span>
-          <span class="text-xs font-bold text-stone-400">${escapeHtml(item.meta)}</span>
+      <div class="p-4 rounded-2xl border border-stone-200/90 bg-stone-50/70 hover:bg-white hover:border-teal-300 transition flex flex-col justify-between gap-3">
+        <div class="space-y-1.5 min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2.5 py-0.5 font-extrabold text-[11px] rounded-full border bg-teal-50 text-teal-800 border-teal-200">${escapeHtml(itemObj.theme)}</span>
+            <span class="text-[11px] font-semibold text-stone-500">${escapeHtml(itemObj.meta)}</span>
+          </div>
+          <h4 class="text-sm sm:text-base font-black text-stone-900 leading-snug break-words">${escapeHtml(itemObj.title)}</h4>
+          ${descHtml}
         </div>
-        <h4 class="text-xl font-black text-stone-900 break-words">${escapeHtml(item.title)}</h4>
-        ${descHtml}
+        <div>
+          <button type="button" data-cache-key="${escapeHtml(cacheKey)}" data-filename="${escapeHtml(filename)}" onclick="window.openAttachment(window._attachmentCache[this.dataset.cacheKey], this.dataset.filename)" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-teal-50 text-teal-900 font-extrabold text-xs rounded-xl border border-teal-200 transition shadow-2xs">
+            ${formatAttachmentLabel(r.url, 0, 1)}
+          </button>
+        </div>
       </div>
-      <div class="flex-shrink-0">
-        <button type="button" data-cache-key="${escapeHtml(item.cacheKey)}" data-filename="${escapeHtml(item.filename)}" onclick="window.openAttachment(window._attachmentCache[this.dataset.cacheKey], this.dataset.filename)" class="w-full sm:w-auto px-6 py-3.5 bg-stone-100 hover:bg-stone-200 text-stone-900 font-black text-center rounded-2xl border border-stone-300 transition block touch-target">
-          ${formatAttachmentLabel(item.url, 0, 1)}
-        </button>
-      </div>
-    </div>
     `;
   }).join("");
 }
@@ -7692,7 +7556,7 @@ function filterLandingByFormat(fmt) {
   document.querySelectorAll(".landing-format-pill").forEach(el => {
     const onclickAttr = el.getAttribute("onclick") || "";
     if (landingFormatFilter !== "" && onclickAttr.includes(`'${landingFormatFilter}'`)) {
-      el.className = "landing-format-pill shrink-0 px-3 py-1 rounded-xl font-bold text-xs bg-amber-500 text-white shadow-sm transition border border-amber-500";
+      el.className = "landing-format-pill shrink-0 px-3 py-1 rounded-xl font-bold text-xs bg-amber-700 text-white shadow-sm transition border border-amber-700";
     } else {
       el.className = "landing-format-pill shrink-0 px-3 py-1 rounded-xl font-bold text-xs bg-white hover:bg-amber-100/70 text-slate-700 transition shadow-xs border border-amber-200/60";
     }
@@ -9009,15 +8873,12 @@ async function refreshActiveSpaceFeedTabs() {
   const kudosBox = document.getElementById("gcontent-kudos");
   const postsBox = document.getElementById("gcontent-posts");
   const eventsBox = document.getElementById("gcontent-events");
-  const resourcesBox = document.getElementById("gcontent-resources");
   if (kudosBox && !kudosBox.classList.contains("hidden")) {
     await renderGroupKudos();
   } else if (postsBox && !postsBox.classList.contains("hidden")) {
     await renderGroupPosts();
   } else if (eventsBox && !eventsBox.classList.contains("hidden")) {
     await renderGroupEvents();
-  } else if (resourcesBox && !resourcesBox.classList.contains("hidden")) {
-    await renderGroupResources();
   }
   if (typeof renderGroupCalendar === "function") {
     renderGroupCalendar();
@@ -9618,12 +9479,8 @@ function renderChatMatchMiniCard(item) {
   let typeBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">📝 Post</span>`;
   if (isKudos) {
     typeBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-950 border border-amber-300">🌟 Kudos</span>`;
-  } else if (subtypes.includes("EVENT") && subtypes.includes("RESOURCE")) {
-    typeBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 text-teal-900 border border-teal-200">📅 Event • 📚 Resource</span>`;
   } else if (subtypes.includes("EVENT")) {
     typeBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-50 text-rose-800 border border-rose-200">📅 Event</span>`;
-  } else if (subtypes.includes("RESOURCE")) {
-    typeBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 text-teal-800 border border-teal-200">📚 Resource</span>`;
   }
 
   const heading = isKudos

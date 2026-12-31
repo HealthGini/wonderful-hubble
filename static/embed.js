@@ -136,12 +136,9 @@ function renderEmbedContent() {
     bodyEl.innerHTML = subFiltersHtml + `<div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">${filtered.slice(0, 6).map(ev => {
       const st = String(ev.post_subtype || "").toUpperCase();
       const isEvent = st.includes("EVENT");
-      const isRes = st.includes("RESOURCE");
       const badge = isEvent
         ? `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 text-[10px] font-extrabold uppercase">📅 ${escapeHtml(ev.event_date || "Upcoming")}${ev.event_time ? ` · ${escapeHtml(ev.event_time)}` : ""}</span>`
-        : isRes
-          ? `<span class="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-extrabold uppercase">📚 Resource Guide</span>`
-          : `<span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold uppercase">📝 Community Post</span>`;
+        : `<span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold uppercase">📝 Post</span>`;
       return `
         <div class="rounded-xl border border-stone-200/90 bg-white p-4 hover:border-sky-300 transition flex flex-col justify-between gap-2.5">
           <div class="space-y-1.5">
