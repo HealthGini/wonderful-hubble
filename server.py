@@ -306,6 +306,7 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
             known_spa_exact = {
                 "/", "/index.html", "/feed", "/groups", "/volunteers",
                 "/volunteer-details", "/volunteer-listing", "/volunteer-profile", "/service-hours", "/messages", "/profile",
+                "/edit-profile", "/settings",
                 "/signup", "/join", "/register", "/guidelines", "/give-kudos",
                 "/send-kudos", "/analytics", "/moderation", "/outbox",
                 "/reset-password", "/verify-email", "/unsubscribe", "/create-post",

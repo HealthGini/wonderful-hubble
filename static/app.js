@@ -807,7 +807,8 @@ async function handleRoute() {
        rawPathname === "/give-kudos" || rawPathname === "/send-kudos" || rawPathname === "/volunteers" ||
        rawPathname === "/messages" || rawPathname.startsWith("/messages/") ||
        rawPathname === "/analytics" || rawPathname === "/service-hours" || rawPathname === "/volunteer-details" ||
-       rawPathname === "/volunteer-listing" || rawPathname === "/volunteer-profile" || rawPathname.startsWith("/verify-hours/"))) {
+       rawPathname === "/volunteer-listing" || rawPathname === "/volunteer-profile" ||
+       rawPathname === "/edit-profile" || rawPathname === "/settings" || rawPathname.startsWith("/verify-hours/"))) {
     const routeBase = rawPathname === "/guidelines"
       ? "/guidelines"
       : rawPathname === "/volunteers"
@@ -816,7 +817,7 @@ async function handleRoute() {
           ? rawPathname
           : (rawPathname === "/analytics"
               ? "/analytics"
-              : ((rawPathname === "/service-hours" || rawPathname === "/volunteer-details" || rawPathname === "/volunteer-listing" || rawPathname === "/volunteer-profile")
+              : ((rawPathname === "/service-hours" || rawPathname === "/volunteer-details" || rawPathname === "/volunteer-listing" || rawPathname === "/volunteer-profile" || rawPathname === "/edit-profile" || rawPathname === "/settings")
                   ? rawPathname
                   : (rawPathname.startsWith("/verify-hours/")
                       ? rawPathname
@@ -938,6 +939,21 @@ async function handleRoute() {
       setPageTitle("My Volunteer Listing");
       showView("view-volunteer-profile");
       populateVolunteerProfilePage();
+    } else if (path === "/edit-profile" || path === "/settings") {
+      if (!currentUser) {
+        pendingAfterAuthRoute = "/edit-profile";
+        showToast("Please log in to update your profile settings.");
+        showView("view-landing");
+        loadLandingPreview();
+        populateGroupFilterDropdown();
+        loadPlatformStats();
+        openModal("modal-login");
+        return;
+      }
+      setPageTitle("Update Profile");
+      showView("view-edit-profile");
+      populateEditProfileModal();
+      window.scrollTo({ top: 0, behavior: "instant" });
     } else if (path.startsWith("/verify-hours/")) {
       const verifyTok = path.slice("/verify-hours/".length).trim();
       setPageTitle("Verified Service Hours Transcript");
@@ -1085,7 +1101,7 @@ function navigateTo(route) {
 
 function hideAllViews() {
   stopDmPolling();
-  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-volunteers", "view-messages", "view-service-hours", "view-volunteer-profile", "view-verify-hours", "view-outbox", "view-moderation", "view-analytics", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos", "view-not-found"];
+  const views = ["view-landing", "view-feed", "view-single-item", "view-groups", "view-group-detail", "view-profile", "view-edit-profile", "view-volunteers", "view-messages", "view-service-hours", "view-volunteer-profile", "view-verify-hours", "view-outbox", "view-moderation", "view-analytics", "view-code", "view-spotlight", "view-create-post", "view-signup", "view-give-kudos", "view-not-found"];
   views.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add("hidden");
@@ -1355,6 +1371,11 @@ function openModal(modalId) {
     return;
   }
 
+  if (modalId === "modal-edit-profile") {
+    openEditProfileModal();
+    return;
+  }
+
   const dlg = document.getElementById(modalId);
   if (dlg) {
     if (modalId === "modal-support") {
@@ -1366,7 +1387,6 @@ function openModal(modalId) {
         mountTurnstileWidget("support", "support-turnstile-widget", "support-turnstile-wrap", "support");
       }
     }
-    if (modalId === "modal-edit-profile") populateEditProfileModal();
     if (modalId === "modal-forgot-password") {
       const loginEmailEl = document.getElementById("login-email");
       const forgotEmailEl = document.getElementById("forgot-pw-email");
@@ -6272,12 +6292,40 @@ async function loadUserProfile(targetId) {
   }
 }
 
+let editProfileReturnRoute = "/profile";
+
 function openEditProfileModal() {
-  openModal("modal-edit-profile");
+  if (!currentUser) {
+    pendingAfterAuthRoute = "/edit-profile";
+    showToast("Please log in to update your profile settings.");
+    openModal("modal-login");
+    return;
+  }
+  const curHash = (window.location.hash || "").replace(/^#/, "");
+  if (curHash && curHash !== "/edit-profile" && curHash !== "/settings") {
+    editProfileReturnRoute = curHash;
+  } else {
+    editProfileReturnRoute = "/profile";
+  }
+  navigateTo("/edit-profile");
 }
+
+function cancelEditProfile() {
+  const dest = (editProfileReturnRoute && editProfileReturnRoute !== "/edit-profile" && editProfileReturnRoute !== "/settings")
+    ? editProfileReturnRoute
+    : "/profile";
+  navigateTo(dest);
+}
+window.cancelEditProfile = cancelEditProfile;
 
 function populateEditProfileModal() {
   if (!currentUser) return;
+  const backLabel = document.getElementById("btn-back-edit-profile-label");
+  if (backLabel) {
+    if (editProfileReturnRoute === "/feed") backLabel.textContent = "Back to Feed";
+    else if (editProfileReturnRoute.startsWith("/profile") || editProfileReturnRoute.startsWith("/user/")) backLabel.textContent = "Back to Profile";
+    else backLabel.textContent = "Back";
+  }
   const unameEl = document.getElementById("eprof-username");
   if (unameEl) unameEl.value = currentUser.username || "";
   document.getElementById("eprof-avatar").value = currentUser.avatar_url;
@@ -6383,9 +6431,11 @@ async function handleProfileUpdate(e) {
     });
     currentUser = data.user;
     updateAuthUI(currentUser);
-    closeModal("modal-edit-profile");
     showToast("✏️ Profile & email preferences saved!");
-    loadUserProfile(currentUser.id);
+    const dest = (editProfileReturnRoute && editProfileReturnRoute !== "/edit-profile" && editProfileReturnRoute !== "/settings")
+      ? editProfileReturnRoute
+      : "/profile";
+    navigateTo(dest);
   } catch (err) {
     showToast("❌ " + err.message);
   }
@@ -6393,7 +6443,6 @@ async function handleProfileUpdate(e) {
 
 function openDeleteAccountModal() {
   if (!currentUser) return;
-  closeModal("modal-edit-profile");
   const pwWrap = document.getElementById("del-acct-password-wrap");
   const pwInput = document.getElementById("del-acct-password");
   const confirmInput = document.getElementById("del-acct-confirm");

@@ -1554,8 +1554,8 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         # Check modal-post top-right dismissal button
         self.assertIn("onclick=\"closeModal('modal-post')\"", html)
 
-        # Check modal-login, modal-signup, modal-create-group
-        for modal_id in ["modal-login", "modal-signup", "modal-create-group", "modal-edit-profile", "modal-support", "modal-tos"]:
+        # Check modal-login, modal-signup, modal-create-group (Update Profile is now a dedicated full page)
+        for modal_id in ["modal-login", "modal-signup", "modal-create-group", "modal-support", "modal-tos"]:
             self.assertIn(f"onclick=\"closeModal('{modal_id}')\"", html)
 
     def test_group_chat_messages_ordered_most_recent_first(self):
@@ -8979,6 +8979,47 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("openNewDmModal(vol.user_id, vol.username, {", js)
         self.assertIn("🤝 Regarding:", js)
         self.assertIn("💬 Message ↗", embed_js)
+
+    def test_edit_profile_dedicated_full_page_view(self):
+        """
+        Regression test verifying Update Profile moved from a scrolling modal dialog
+        to a dedicated full-page settings view (#view-edit-profile at /#/edit-profile and /edit-profile):
+        1. #view-edit-profile exists with all profile, password, email prefs, blocked users, and danger zone controls.
+        2. <dialog id="modal-edit-profile"> is removed.
+        3. app.js routes /edit-profile and /settings to view-edit-profile, exports cancelEditProfile,
+           and redirects legacy openModal('modal-edit-profile') calls.
+        4. server.py serves /edit-profile and /settings as known SPA entry points (HTTP 200).
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+        with open(os.path.join(base_dir, "server.py"), "r", encoding="utf-8") as f:
+            srv_src = f.read()
+
+        self.assertNotIn('<dialog id="modal-edit-profile"', html)
+        for elem_id in (
+            'id="view-edit-profile"',
+            'id="btn-back-edit-profile"',
+            'id="edit-profile-page-form"',
+            'id="eprof-username"',
+            'id="eprof-avatar"',
+            'id="eprof-bio"',
+            'id="eprof-phone"',
+            'id="eprof-pw"',
+            'id="eprof-email-prefs-section"',
+            'id="eprof-blocked-users-section"',
+            'id="eprof-danger-zone"',
+        ):
+            self.assertIn(elem_id, html)
+
+        self.assertIn('"view-edit-profile"', js)
+        self.assertIn('path === "/edit-profile" || path === "/settings"', js)
+        self.assertIn('window.cancelEditProfile = cancelEditProfile', js)
+        self.assertIn('if (modalId === "modal-edit-profile") {', js)
+        self.assertIn('"/edit-profile"', srv_src)
+        self.assertIn('"/settings"', srv_src)
 
 
 
