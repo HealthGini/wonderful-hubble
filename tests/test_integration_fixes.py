@@ -68,21 +68,25 @@ class TestIntegrationFixes(BaseTestCase):
         with open(js_path, "r", encoding="utf-8") as f:
             js_content = f.read()
 
-        # 1. Navbar Dropdowns
-        self.assertIn("👥 Spaces", html_content)
-        self.assertIn("Browse Spaces & Create New →", html_content)
-        self.assertIn("My Joined Spaces", html_content)
-        self.assertIn("🌟 Kudos", html_content)
-        self.assertIn("📝 Posts", html_content)
+        # 1. Navbar Dropdowns (line SVG icons + clean labels, zero emoji icons)
+        self.assertIn('id="spaces-menu-btn"', html_content)
+        self.assertIn("<span>Spaces</span>", html_content)
+        self.assertIn("Browse Spaces &amp; Create New →", html_content)
+        self.assertIn("My joined Spaces", html_content)
+        self.assertIn('id="kudos-menu-btn"', html_content)
+        self.assertIn("<span>Kudos</span>", html_content)
+        self.assertIn('id="posts-menu-btn"', html_content)
+        self.assertIn("<span>Posts</span>", html_content)
         self.assertNotIn("👥 Groups", html_content)
         self.assertNotIn("🌟 Kudos Hub", html_content)
         self.assertNotIn("📝 Posts Hub", html_content)
 
         # 2. Feed Toolbar
-        self.assertIn('placeholder="Search Kudos, Posts, Events, Resources, Audience, Geography, Contact, or Username..."', html_content)
+        self.assertIn('id="feed-search-input"', html_content)
+        self.assertIn('placeholder="Search kudos, posts, events, resources, or members..."', html_content)
         self.assertNotIn('id="feed-sort-select"', html_content)
         self.assertIn('id="theme-pills-bar"', html_content)
-        for topic in ["All", "✨ Inspiring Stories", "🌱 Wellbeing & Care", "💡 Skills & Learning", "🤝 Community & Action"]:
+        for topic in ["All", "Inspiring Stories", "Wellbeing &amp; Care", "Skills &amp; Learning", "Community &amp; Action"]:
             self.assertIn(topic, html_content)
 
         # 3. Create Post Modal
@@ -111,5 +115,5 @@ class TestIntegrationFixes(BaseTestCase):
             self.assertIn(f'value="{space_cat}"', html_content)
 
         # 7. Space Detail Tabs & Cards
-        self.assertIn("👥 Members List", html_content)
-        self.assertIn("Enter Space ↗", js_content)
+        self.assertIn(">Members List<", html_content)
+        self.assertIn("Enter Space →", js_content)

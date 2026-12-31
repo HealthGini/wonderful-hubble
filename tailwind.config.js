@@ -4,13 +4,16 @@ module.exports = {
     "./static/index.html",
     "./static/app.js",
     "./static/embed.html",
+    "./static/embed.js",
     "./static/demo_nami_embed.html",
+    "./static/demo_nami_embed.js",
   ],
   theme: {
     extend: {
       fontFamily: {
         sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        heading: ['"Outfit"', '"Plus Jakarta Sans"', 'sans-serif'],
+        serif: ['"Newsreader"', 'Georgia', '"Times New Roman"', 'serif'],
+        heading: ['"Newsreader"', '"Outfit"', 'Georgia', 'serif'],
       },
       colors: {
         warmcream: '#faf9f6',

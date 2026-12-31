@@ -275,7 +275,7 @@ class GoodDeedsServerHandler(BaseHTTPRequestHandler):
         """
         path = self.path.split("?")[0].split("#")[0]
         is_embed_route = path == "/embed" or path.startswith("/embed/")
-        is_nami_demo_route = path in ("/demo/nami-eastside", "/demo/nami-eastside-embed")
+        is_nami_demo_route = path.rstrip("/") in ("/demo/nami-eastside", "/demo/nami-eastside-embed")
 
         if path == "/":
             path = "/index.html"

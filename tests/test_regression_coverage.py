@@ -81,15 +81,15 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertNotIn("Posts Hub", html_content)
 
         # Assert #feed-search-input placeholder
-        self.assertIn('placeholder="Search Kudos, Posts, Events, Resources, Audience, Geography, Contact, or Username..."', html_content)
+        self.assertIn('placeholder="Search kudos, posts, events, resources, or members..."', html_content)
 
         # Assert #feed-sort-select dropdown is completely absent
         self.assertNotIn('id="feed-sort-select"', html_content)
 
         # Assert #theme-pills-bar includes the 4 pillar topic pills in order
         expected_pills = [
-            'All', 'Inspiring Stories', 'Wellbeing & Care', 'Skills & Learning',
-            'Community & Action'
+            'All', 'Inspiring Stories', 'Wellbeing &amp; Care', 'Skills &amp; Learning',
+            'Community &amp; Action'
         ]
         self.assertIn('id="theme-pills-bar"', html_content)
         for pill in expected_pills:
@@ -109,8 +109,8 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             self.assertNotEqual(pos, -1, f"Pill '{pill}' not found in expected order in theme-pills-bar")
             last_pos = pos
 
-        self.assertIn('📝 Posts', pills_segment)
-        self.assertIn('📅 Events', pills_segment)
+        self.assertIn('<span>Posts</span>', pills_segment)
+        self.assertIn('<span>Events</span>', pills_segment)
         self.assertNotIn('📚 Community Resources', pills_segment)
 
     def test_theme_order_and_space_categories(self):
@@ -753,16 +753,15 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         # 1. Navbar containers preservation and styling upgrades (WCAG AA high-contrast amber/orange gradient)
         self.assertIn('id="kudos-hub-container"', html)
         self.assertIn('id="posts-hub-container"', html)
-        self.assertIn('from-amber-700 to-orange-700', html)
-        self.assertIn('from-indigo-600 to-violet-600', html)
-        self.assertIn('bg-amber-50/90', html)
-        self.assertIn('bg-indigo-50/90', html)
+        self.assertIn('bg-teal-700 hover:bg-teal-800', html)
+        self.assertIn('id="kudos-dropdown-menu"', html)
+        self.assertIn('id="posts-dropdown-menu"', html)
 
-        # 2. Mobile menu creation actions
+        # 2. Mobile menu creation actions (line SVG icons + single Forest Teal brand CTA)
         self.assertIn('id="mobile-auth-actions"', html)
         self.assertIn('id="mobile-menu-auth-actions"', html)
-        self.assertIn('✨ Give Public Kudos', html)
-        self.assertIn('✍️ Create New Post', html)
+        self.assertIn('<span>Give Public Kudos</span>', html)
+        self.assertIn('<span>Create New Post</span>', html)
         self.assertIn("closeMobileMenu(); openModal('modal-kudos')", html)
         self.assertIn("closeMobileMenu(); openModal('modal-post')", html)
 
@@ -772,9 +771,9 @@ class TestRegressionCoverage(GoodDeedsTestCase):
 
         # 4. Contextual Space Details Banners and Header Actions
         self.assertIn("group-kudos-creation-banner", js)
-        self.assertIn("✨ + Give Space Kudos", js)
+        self.assertIn("Give Space Kudos", js)
         self.assertIn("group-posts-creation-banner", js)
-        self.assertIn("✍️ + Share Space Post", js)
+        self.assertIn("Share Space Post", js)
 
         # 5. Profile Page & Landing Page Enhancements
         self.assertIn('id="prof-open-kudos-btn"', html)
@@ -871,17 +870,16 @@ class TestRegressionCoverage(GoodDeedsTestCase):
                 self.assertEqual(body["user"]["oauth_id"], "google_sub_888")
 
     def test_option_a_visual_hierarchy(self):
-        """Verifies Option A (Distinct Visual Hierarchy) across static/index.html."""
+        """Verifies restrained visual hierarchy across static/index.html (calm nav + clean creation bar)."""
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         index_path = os.path.join(base_dir, "static", "index.html")
         with open(index_path, "r", encoding="utf-8") as f:
             html = f.read()
-        self.assertIn("bg-amber-50 text-amber-900 border border-amber-200", html)
-        self.assertIn("bg-indigo-50 text-indigo-900 border border-indigo-200", html)
-        self.assertIn("text-[10px] text-amber-600", html)
-        self.assertIn("text-[10px] text-indigo-600", html)
-        self.assertIn("p-5 sm:p-6 rounded-2xl", html)
-        self.assertIn("id=\"community-creation-bar\"", html)
+        self.assertIn('id="kudos-menu-btn"', html)
+        self.assertIn('id="posts-menu-btn"', html)
+        self.assertIn('id="spaces-menu-btn"', html)
+        self.assertIn('id="community-creation-bar"', html)
+        self.assertIn("gd-surface-card p-5 sm:p-6", html)
 
     def test_platform_stats_endpoint_and_dynamic_rendering(self):
         """
@@ -963,12 +961,12 @@ class TestRegressionCoverage(GoodDeedsTestCase):
 
         self.assertIn('currentTypeFilter === "KUDOS"', js)
         self.assertIn('currentTypeFilter === "POST"', js)
-        self.assertIn("No Kudos Found", js)
-        self.assertIn("No gratitude kudos match your active filter selection.", js)
-        self.assertIn("No Posts Found", js)
-        self.assertIn("No community posts match your active filter selection.", js)
-        self.assertIn("No Posts or Kudos Found", js)
-        self.assertIn("No posts or kudos match your active filter selection.", js)
+        self.assertIn("No Kudos match yet", js)
+        self.assertIn("Clear a filter or be the first to thank a neighbor.", js)
+        self.assertIn("No posts match yet", js)
+        self.assertIn("Clear a filter or share a local update, guide, or event.", js)
+        self.assertIn("Nothing matches those filters yet", js)
+        self.assertIn("renderEditorialEmptyState(", js)
 
     def test_passkeys_schema(self):
         """
@@ -1328,12 +1326,14 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             js = f.read()
 
         self.assertIn('href="/fonts.css"', html)
+        self.assertIn("Newsreader", fonts_css)
         self.assertIn("Plus Jakarta Sans", fonts_css)
         self.assertIn("Outfit", fonts_css)
+        self.assertIn("Newsreader", css)
         self.assertIn("Plus Jakarta Sans", css)
         self.assertIn("Outfit", css)
-        self.assertIn("#faf9f6", html)
-        self.assertIn("rounded-3xl", html)
+        self.assertIn("#faf8f4", html)
+        self.assertIn("gd-bulletin-stream", html)
         self.assertIn(".kudos-card", css)
         self.assertIn(".post-card", css)
         self.assertIn("rounded-full", html)
@@ -1393,16 +1393,16 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(app_js_path, "r", encoding="utf-8") as f:
             js = f.read()
 
-        self.assertIn("Topic:", html)
-        self.assertIn("Type:", html)
+        self.assertIn(">Topic<", html)
+        self.assertIn(">Type<", html)
         self.assertIn("filterByFormat('POSTS')", html)
         self.assertIn("filterByFormat('EVENT')", html)
         self.assertNotIn("filterByFormat('RESOURCE')", html)
         self.assertIn("filterLandingByFormat('POSTS')", html)
         self.assertIn("filterLandingByFormat('EVENT')", html)
         self.assertNotIn("filterLandingByFormat('RESOURCE')", html)
-        self.assertIn("📝 Posts", html)
-        self.assertIn("📅 Events", html)
+        self.assertIn("<span>Posts</span>", html)
+        self.assertIn("<span>Events</span>", html)
         self.assertIn("window.filterByFormat = filterByFormat", js)
         self.assertIn("window.filterLandingByFormat = filterLandingByFormat", js)
 
@@ -1454,7 +1454,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         index_path = os.path.join(base_dir, "static", "index.html")
         with open(index_path, "r", encoding="utf-8") as f:
             html = f.read()
-        self.assertIn('placeholder="Search Kudos, Posts, Events, Resources, Audience, Geography, Contact, or Username..."', html)
+        self.assertIn('placeholder="Search kudos, posts, events, resources, or members..."', html)
 
     def test_feed_monthly_winner_tags_removed(self):
         """
@@ -1862,7 +1862,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(index_path, "r", encoding="utf-8") as f:
             html = f.read()
 
-        self.assertIn("💬 Chat Board", html)
+        self.assertIn("<span>Chat Board</span>", html)
         self.assertNotIn("Common Chat Board", html)
 
     def test_user_and_content_moderation_features(self):
@@ -2475,10 +2475,10 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertEqual(status_feed2, 200)
         self.assertEqual(feed_body2["feed"][0]["id"], kudos_id)
 
-        # (b) Visual distinction between Kudos, Posts, and Events in renderFeedCard
-        self.assertIn("🌟 Gratitude Kudos", js)
-        self.assertIn("📝 Post", js)
-        self.assertIn("📅 Event", js)
+        # (b) Visual distinction between Kudos, Posts, and Events in renderFeedCard (line icons + sentence case)
+        self.assertIn('gdIcon("star", "w-3.5 h-3.5 text-amber-700")}<span>Kudos</span>', js)
+        self.assertIn('gdIcon("pen", "w-3.5 h-3.5 text-teal-700")}<span>Post</span>', js)
+        self.assertIn('gdIcon("calendar", "w-3.5 h-3.5 text-amber-700")}<span>Event</span>', js)
 
         # (c) Interactive clickable URL/file preview in Step 2 of 2 confirmation popup
         self.assertIn("confirm-post-attachments", js)
@@ -2681,26 +2681,26 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertNotIn("Download Fillable Community Resource PDF Form", html)
         self.assertNotIn('id="download-fillable-post-pdf-link"', html)
 
-        # Verify compact Type filter bar whitespace, hidden expand/collapse arrow buttons, hidden landing vision section, and consistent landing search box
+        # Verify quiet single-row search bar, collapsible Filter drawer, hidden landing vision section, and consistent landing search box
         self.assertIn('id="landing-vision-section" class="hidden ', html)
-        self.assertIn('id="feed-filter-bar-card" class="bg-white px-5 py-3.5 sm:px-6 sm:py-4 rounded-3xl border border-slate-200/80 shadow-sm space-y-2"', html)
-        self.assertIn('id="landing-filter-bar" class="bg-white px-5 py-3.5 sm:px-6 sm:py-4 rounded-3xl border border-slate-200/80 shadow-sm space-y-2 my-4"', html)
-        self.assertIn('id="landing-search-input" placeholder="Search Kudos, Posts, Events, Resources, Audience, Geography, Contact, or Username..."', html)
+        self.assertIn('id="feed-filter-bar-card" class="bg-white px-4 py-3 sm:px-5 sm:py-3.5 rounded-xl border border-stone-200 space-y-2.5"', html)
+        self.assertIn('id="landing-filter-bar" class="bg-white px-4 py-3 sm:px-5 sm:py-3.5 rounded-xl border border-stone-200 space-y-2.5 my-3"', html)
+        self.assertIn('id="landing-search-input" placeholder="Search kudos, posts, events, resources, or members..."', html)
         self.assertIn('id="landing-search-clear-btn"', html)
         self.assertIn("window.clearLandingSearchInput = clearLandingSearchInput", js)
         self.assertIn('id="btn-toggle-theme-pills" onclick="toggleThemePillsBar()" class="hidden ', html)
         self.assertIn('id="btn-toggle-landing-theme-pills" onclick="toggleLandingThemePillsBar()" class="hidden ', html)
         self.assertIn('id="theme-pills-bar" class="pt-0"', html)
         self.assertIn('id="landing-theme-pills-bar" class="pt-0"', html)
-        self.assertIn('id="feed-type-pills-row" class="py-0 flex flex-wrap items-center gap-2"', html)
-        self.assertIn('id="landing-type-pills-row" class="py-0 flex flex-wrap items-center gap-2"', html)
+        self.assertIn('id="feed-type-pills-row" class="py-0 flex flex-wrap items-center gap-1.5"', html)
+        self.assertIn('id="landing-type-pills-row" class="py-0 flex flex-wrap items-center gap-1.5"', html)
         self.assertLess(html.index('id="feed-search-input"'), html.index('id="feed-category-select"'))
         self.assertLess(html.index('id="feed-category-select"'), html.index('id="feed-group-select"'))
         self.assertLess(html.index('id="landing-search-input"'), html.index('id="landing-category-select"'))
         self.assertLess(html.index('id="landing-category-select"'), html.index('id="landing-group-select"'))
-        self.assertIn('id="feed-group-select" aria-label="Filter feed by Space" onchange="filterByGroup(this.value)" class="px-3 py-3 lg:w-[228px] shrink-0', html)
-        self.assertIn('id="feed-category-select" aria-label="Filter feed by category" onchange="filterByCategory(this.value)" class="px-3 py-3 lg:w-40 shrink-0', html)
-        self.assertIn('id="feed-type-select" aria-label="Filter feed by Kudos or Posts" onchange="filterByType(this.value)" class="px-3 py-3 shrink-0', html)
+        self.assertIn('id="feed-group-select" aria-label="Filter feed by Space" onchange="filterByGroup(this.value)" class="px-3 py-2 lg:w-[228px] shrink-0', html)
+        self.assertIn('id="feed-category-select" aria-label="Filter feed by category" onchange="filterByCategory(this.value)" class="px-3 py-2 lg:w-44 shrink-0', html)
+        self.assertIn('id="feed-type-select" aria-label="Filter feed by Kudos or Posts" onchange="filterByType(this.value)" class="px-3 py-2 shrink-0', html)
 
         # Verify compact search/filter card mode with Why it matched indicators, per-card expand/collapse, and Expand All / Collapse All toggle
         self.assertIn('id="feed-search-results-toolbar"', html)
@@ -2710,7 +2710,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("window.toggleSearchCardExpand = toggleSearchCardExpand", js)
         self.assertIn("function toggleExpandAllSearchCards()", js)
         self.assertIn("window.toggleExpandAllSearchCards = toggleExpandAllSearchCards", js)
-        self.assertIn("🎯 Why it matched:", js)
+        self.assertIn("Matched in:", js)
         self.assertIn("${q && matchInfo.reasons.length > 0 ? `", js)
         self.assertIn("▼ Expand Card", js)
         self.assertIn("▲ Collapse Card", js)
@@ -2840,7 +2840,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         # No duplicate category badge inside compact extra metadata row
         self.assertNotIn("🏷️ ${highlightSearchMatches(item.category, q)}", js)
         # Author banner hidden in compact search mode
-        self.assertIn('<div class="${isCompactSearch ? \'hidden \' : \'\'}flex flex-wrap justify-between items-center gap-4">', js)
+        self.assertIn('<div class="${isCompactSearch ? \'hidden \' : \'\'}flex flex-wrap justify-between items-center gap-3">', js)
         # No prepending Event Date into post content
         self.assertNotIn("content = `📅 Event Date: ${eventDate}\\n\\n${content}`", js)
         self.assertNotIn("desc = `📅 Event Date: ${eventDate}\\n\\n${desc}`", js)
@@ -2984,25 +2984,25 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(app_js_path, "r", encoding="utf-8") as f:
             js = f.read()
 
-        # 1. Clean 2-pill Type filter buttons ('📝 Posts' and '📅 Events') in both landing and feed filter bars
+        # 1. Clean 2-pill Type filter buttons ('Posts' and 'Events' with line SVG icons) in both landing and feed filter bars
         for row_id in ('id="landing-type-pills-row"', 'id="feed-type-pills-row"'):
             start_idx = html.find(row_id)
             self.assertNotEqual(start_idx, -1, f"Missing {row_id}")
             end_idx = html.find("</div>", start_idx)
             row_segment = html[start_idx:end_idx]
-            self.assertIn(">📝 Posts</button>", row_segment)
-            self.assertIn(">📅 Events</button>", row_segment)
+            self.assertIn("<span>Posts</span>", row_segment)
+            self.assertIn("<span>Events</span>", row_segment)
             self.assertNotIn(">📚 Community Resources</button>", row_segment)
             self.assertNotIn(">📝 General Posts</button>", row_segment)
 
-        # Active toolbar filter chips match the simplified labels
-        self.assertIn('activeChips.push("📅 Events")', js)
-        self.assertIn('activeChips.push("📝 Posts")', js)
+        # Active toolbar filter chips match the simplified emoji-free labels
+        self.assertIn('activeChips.push("Events")', js)
+        self.assertIn('activeChips.push("Posts")', js)
 
         # 2. Space Detail Events tab UI & JS handlers
         self.assertIn('id="gtab-events"', html)
         self.assertIn("switchGroupTab('events')", html)
-        self.assertIn("📅 Events", html)
+        self.assertIn("<span>Events</span>", html)
         self.assertIn('id="gcontent-events"', html)
         self.assertIn('id="group-events-list"', html)
 
@@ -3019,7 +3019,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("async function renderGroupEvents()", js)
         self.assertIn("window.renderGroupEvents = renderGroupEvents", js)
         self.assertIn("group-events-creation-banner", js)
-        self.assertIn("📅 + Share Space Event", js)
+        self.assertIn("Share Space Event", js)
         self.assertIn("openSpaceEventPostModal", js)
         self.assertIn("exclude_subtype=EVENT", js)
         self.assertIn("subtype=EVENT", js)
@@ -3309,17 +3309,17 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         route_block = js[route_start:route_end]
         self.assertIn("window.isCalendarCollapsed = true;", route_block)
 
-        # 2. Compact landing hero (~50% height reduction) so feed is visible above the fold
-        self.assertIn('<section id="view-landing" class="space-y-5">', html)
+        # 2. Compact editorial landing hero so feed is visible above the fold
+        self.assertIn('<section id="view-landing" class="space-y-6">', html)
         self.assertIn('id="landing-hero-card"', html)
-        self.assertIn("px-6 py-5 sm:px-8 sm:py-6", html)
-        self.assertIn('id="landing-platform-stats-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2"', html)
+        self.assertIn("px-6 py-6 sm:px-9 sm:py-8", html)
+        self.assertIn('id="landing-platform-stats-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-0.5"', html)
         self.assertNotIn("p-8 sm:p-14 text-stone-900", html)
         self.assertIn('id="stat-free-open"', html)
-        self.assertIn("Free &amp; Open Spaces", html)
+        self.assertIn("Free &amp; open Spaces", html)
         self.assertNotIn(">100%<", html)
         self.assertNotIn("Free & Open Space<", html)
-        self.assertIn('id="landing-hero-headline" class="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight leading-tight font-heading text-stone-700"', html)
+        self.assertIn('id="landing-hero-headline" class="text-2xl sm:text-3xl lg:text-[2.25rem] font-semibold tracking-tight leading-[1.18] font-heading text-stone-900"', html)
         self.assertIn("Kindness · Connection · Community", html)
         self.assertIn("Where Kindness Connects People to the Support They Deserve.", html)
         self.assertIn("build genuine human connections", html)
@@ -3580,12 +3580,15 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         with open(os.path.join(base_dir, "static", "style.css"), "r", encoding="utf-8") as f:
             css = f.read()
 
-        # 1. 'Search Controls' label replaces 'Filter Controls'
+        # 1. Quiet search mode switcher + collapsible Filter button (no noisy 'Filter Controls' or 'Search & Discover' banner)
         self.assertNotIn("Filter Controls", html)
-        self.assertEqual(html.count("<span>🔍 Search Controls</span>"), 2)
-        self.assertEqual(html.count("<span>Search &amp; Discover</span>"), 2)
+        self.assertIn('id="btn-landing-mode-filters"', html)
+        self.assertIn('id="btn-feed-mode-filters"', html)
+        self.assertIn('id="btn-landing-mode-chat"', html)
+        self.assertIn('id="btn-feed-mode-chat"', html)
+        self.assertEqual(html.count("<span>Filter</span>"), 2)
 
-        # 2. Prominent search bar containers, CTA buttons, CSS rules & JS bindings
+        # 2. Clean search bar containers, CTA buttons, CSS rules & JS bindings
         self.assertEqual(html.count('class="prominent-search-shell '), 2)
         self.assertIn('id="btn-landing-search-submit"', html)
         self.assertIn('id="btn-feed-search-submit"', html)
@@ -4183,7 +4186,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             js = f.read()
 
         self.assertIn('id="group-chat-broadcast-toggle"', html)
-        self.assertIn("📢 Also email all Space members", html)
+        self.assertIn("Also email all Space members", html)
         self.assertIn('id="epref-chat-mentions"', html)
         self.assertIn('id="epref-chat-activity"', html)
         self.assertIn("broadcast_email", js)
@@ -4237,7 +4240,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("function openKudosLinkPopover(", js)
         self.assertIn("function confirmInsertKudosLink(", js)
         self.assertIn("function initKudosRichEditor(", js)
-        self.assertIn('kudos-rich-content flex-1 min-w-0">${renderFormattedPostContent(escapeHtml(item.content))}</div>', js)
+        self.assertIn('kudos-rich-content min-w-0">${renderFormattedPostContent(escapeHtml(item.content))}</div>', js)
 
         # 2. Full-page Create Post composer (no longer a <dialog id="modal-post"> modal)
         self.assertNotIn('<dialog id="modal-post"', html)
@@ -6783,10 +6786,21 @@ class TestRegressionCoverage(GoodDeedsTestCase):
                 self.assertIn('id="nami-active-embed-iframe"', demo_html)
                 self.assertIn('id="nami-header-search"', demo_html)
                 self.assertIn("/embed/space/6?view=kudos", demo_html)
-                self.assertIn("/embed/space/6?view=volunteers", demo_html)
+                self.assertIn("/demo_nami_embed.css", demo_html)
+                self.assertIn("/demo_nami_embed.js", demo_html)
                 self.assertIn("Your Support is a Bridge to Hope", demo_html)
                 self.assertIn("NAMI-Eastside-good-logo-1.png", demo_html)
                 self.assertNotIn("cdn.tailwindcss.com", demo_html)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/demo_nami_embed.js", timeout=5) as r_djs:
+                self.assertEqual(r_djs.status, 200)
+                demo_js = r_djs.read().decode("utf-8")
+                self.assertIn("/embed/space/6?view=volunteers", demo_js)
+                self.assertIn("window.navigateNamiPage = navigateNamiPage", demo_js)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/demo_nami_embed.css", timeout=5) as r_dcss:
+                self.assertEqual(r_dcss.status, 200)
+                self.assertIn(".nami-menu-item", r_dcss.read().decode("utf-8"))
         finally:
             httpd.shutdown()
             httpd.server_close()
@@ -6985,7 +6999,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             self.assertIn(attr, html)
 
         # #11 Heading order (Feed has H1, cards use H2) & dynamic per-page document.title
-        self.assertIn('<h1 class="text-2xl font-black text-stone-900 tracking-tight">Promote Goodness Today</h1>', html)
+        self.assertIn('<h1 class="text-2xl font-semibold text-stone-900 tracking-tight">Promote Goodness Today</h1>', html)
         self.assertIn("function setPageTitle(", js)
         self.assertIn("document.title =", js)
         self.assertIn("isSinglePage: true", js)
@@ -7028,7 +7042,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("function syncSpaceChatAuthUI()", js)
 
         # #22 Context-aware Volunteer empty state
-        self.assertIn("No Volunteers Listed Yet", js)
+        self.assertIn("No volunteers listed yet", js)
         self.assertIn("hasActiveFilter ?", js)
 
         # #23 Friendly 404 page for unknown routes
@@ -7036,14 +7050,14 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('showView("view-not-found")', js)
 
         # #24 Filter chips wrap cleanly on narrow screens
-        self.assertIn('id="landing-type-pills-row" class="py-0 flex flex-wrap items-center gap-2"', html)
-        self.assertIn('id="feed-type-pills-row" class="py-0 flex flex-wrap items-center gap-2"', html)
+        self.assertIn('id="landing-type-pills-row" class="py-0 flex flex-wrap items-center gap-1.5"', html)
+        self.assertIn('id="feed-type-pills-row" class="py-0 flex flex-wrap items-center gap-1.5"', html)
 
         # #25 Stray period CSS fix, example.com signup placeholder, items-start grid
         self.assertIn("button.inline-link-btn", css)
         self.assertIn('id="sup-email" required placeholder="alex@example.com"', html)
         self.assertNotIn('placeholder="alex@gooddeeds.space"', html)
-        self.assertIn('id="landing-public-feed-preview" class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start"', html)
+        self.assertIn('id="landing-public-feed-preview" class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start"', html)
 
     def test_service_hours_logging_verification_export_and_counselor_link(self):
         """
@@ -7431,7 +7445,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             self.assertIn(fn_sig, js)
         self.assertIn("@media print", css)
         # Ensure Space detail header stacks action bar cleanly below full-width description
-        self.assertIn('id="group-detail-header" class="bg-white p-6 sm:p-8 rounded-3xl border-2 border-stone-200 shadow-sm flex flex-col gap-5"', html)
+        self.assertIn('id="group-detail-header" class="gd-surface-card p-6 sm:p-8 flex flex-col gap-5"', html)
         self.assertIn("whitespace-nowrap shrink-0\">Space Admin</span>", js)
         # Ensure landing hero uses primary 'Join Today' + secondary 'Find or Become a Volunteer' (no 'Explore GoodDeeds.space')
         # and feed creation bar stays hidden to reduce clutter
@@ -7744,7 +7758,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("window.toggleSearchFilters = toggleSearchFilters", js)
         self.assertIn("function syncMobileFiltersBadge(", js)
         self.assertIn("window.syncMobileFiltersBadge = syncMobileFiltersBadge", js)
-        self.assertIn("@media (max-width: 767px)", css)
+        self.assertIn(".gd-filters-toggle", css)
         self.assertIn('.gd-filters-collapsible[data-open="false"]', css)
         self.assertIn("landingSignupCta.hidden = Boolean(user);", js)
         self.assertIn("(at least 8 characters)", html)
@@ -8912,7 +8926,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
 
         self.assertNotIn('id="gtab-resources"', html)
         self.assertIn("Pinned Guides &amp; Links", html)
-        self.assertIn("bg-amber-700 text-white shadow-sm transition border border-amber-700", js)
+        self.assertIn("bg-teal-700 text-white transition border border-teal-700", js)
 
         token = self.get_token("maya@gooddeeds.space")
         headers = {"Authorization": f"Bearer {token}"}
@@ -8974,7 +8988,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('id="new-dm-volunteer-topic"', html)
 
         self.assertNotIn("💬 Connect with", js)
-        self.assertIn("💬 Message ${escapeHtml(v.username)}", js)
+        self.assertIn("<span>Message ${escapeHtml(v.username)}</span>", js)
         self.assertIn("window.selectNewDmVolunteerTopic = selectNewDmVolunteerTopic", js)
         self.assertIn("openNewDmModal(vol.user_id, vol.username, {", js)
         self.assertIn("🤝 Regarding:", js)
@@ -9020,6 +9034,106 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('if (modalId === "modal-edit-profile") {', js)
         self.assertIn('"/edit-profile"', srv_src)
         self.assertIn('"/settings"', srv_src)
+
+    def test_no_csp_blocked_inline_scripts_or_styles_in_static_html(self):
+        """
+        Regression test ensuring no static HTML page (including /demo/nami-eastside)
+        embeds inline <style> or <script> blocks that would be blocked by our strict CSP
+        (script-src-elem 'self'; style-src-elem 'self').
+        """
+        import re
+
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        static_dir = os.path.join(base_dir, "static")
+        for fname in sorted(os.listdir(static_dir)):
+            if not fname.endswith(".html"):
+                continue
+            with open(os.path.join(static_dir, fname), "r", encoding="utf-8") as f:
+                content = f.read()
+            self.assertNotRegex(content, r"<style\b", f"Inline <style> in static/{fname} is blocked by strict CSP")
+            self.assertNotRegex(
+                content,
+                r"<script(?![^>]*\bsrc=)[^>]*>",
+                f"Inline <script> without src= in static/{fname} is blocked by strict CSP",
+            )
+
+        with open(os.path.join(static_dir, "demo_nami_embed.html"), "r", encoding="utf-8") as f:
+            demo_html = f.read()
+        self.assertIn('href="/demo_nami_embed.css"', demo_html)
+        self.assertIn('src="/demo_nami_embed.js"', demo_html)
+        self.assertTrue(os.path.exists(os.path.join(static_dir, "demo_nami_embed.css")))
+        self.assertTrue(os.path.exists(os.path.join(static_dir, "demo_nami_embed.js")))
+
+    def test_editorial_human_redesign_palette_typography_and_icons(self):
+        """
+        Regression test for the warm paper editorial redesign:
+        1. Self-hosted Newsreader serif headline font paired with Plus Jakarta Sans body (zero third-party font URLs).
+        2. Solid two-tone wordmark + bespoke SVG mark (no gradient bg-clip-text wordmark).
+        3. Restrained palette (Forest Teal #0f766e primary brand + warm paper #faf8f4 neutral + quiet terracotta accent),
+           with zero emoji chrome in header navigation and reaction emojis preserved strictly for reaction buttons.
+        4. Flat hairline bulletin-board feed stream (.gd-bulletin-stream) without thick 8px colored left stripes.
+        5. Quiet single-row search bar with Filters tucked behind a collapsible Filter button by default.
+        6. Human touches: 'Why I built GoodDeeds.space' founder note, custom SVG 404 illustration,
+           editorial empty-state helper (window.renderEditorialEmptyState), and plain local editorial footer.
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        static_dir = os.path.join(base_dir, "static")
+        with open(os.path.join(static_dir, "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(static_dir, "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+        with open(os.path.join(static_dir, "style.css"), "r", encoding="utf-8") as f:
+            css = f.read()
+        with open(os.path.join(static_dir, "fonts.css"), "r", encoding="utf-8") as f:
+            fonts_css = f.read()
+
+        # 1. Self-hosted Newsreader serif font files + @font-face rules
+        for fname in (
+            "newsreader-normal-latin.woff2",
+            "newsreader-italic-latin.woff2",
+        ):
+            self.assertTrue(os.path.exists(os.path.join(static_dir, "assets", "fonts", fname)), fname)
+        self.assertIn("font-family: 'Newsreader'", fonts_css)
+        self.assertNotIn("fonts.googleapis.com", html)
+        self.assertNotIn("fonts.gstatic.com", fonts_css)
+
+        # 2. Solid two-tone wordmark + SVG mark (no stock gradient wordmark)
+        logo_start = html.find('id="site-brand-logo"')
+        logo_end = html.find("</a>", logo_start)
+        logo_html = html[logo_start:logo_end]
+        self.assertIn("<svg", logo_html)
+        self.assertNotIn("bg-clip-text", logo_html)
+        self.assertNotIn("bg-gradient-to-r", logo_html)
+
+        # 3. Header navigation uses consistent SVG line icons instead of emojis
+        header_html = html[html.find("<header"):html.find("</header>")]
+        for ch in ("👥", "🤝", "🌟", "📝", "💌", "🔔", "💬", "👤", "🛡️", "📊", "🚪"):
+            self.assertNotIn(ch, header_html, f"Unexpected emoji {ch} in header navigation")
+        self.assertIn("window.gdIcon = gdIcon", js)
+        # Reaction emojis remain intact strictly for reaction buttons
+        self.assertIn('const emojis = ["👍", "❤️", "👏", "🌟", "🤗", "🎉"];', js)
+
+        # 4. Flat editorial bulletin-board feed stream (no 8px colored card stripes)
+        self.assertIn(".gd-bulletin-stream", css)
+        self.assertIn('id="feed-items-container" class="gd-bulletin-stream"', html)
+        self.assertNotIn("border-l-8 border-amber-500", js)
+        self.assertNotIn("border-l-8 border-teal-600", js)
+
+        # 5. Quiet search + collapsible Filter drawer tucked by default
+        self.assertIn('.gd-filters-collapsible[data-open="false"]', css)
+        self.assertIn('id="landing-filters-collapsible" data-open="false"', html)
+        self.assertIn('id="feed-filters-collapsible" data-open="false"', html)
+
+        # 6. Founder note, custom SVG 404, warm empty-state helper, and plain local footer
+        self.assertIn('id="landing-founder-note"', html)
+        self.assertIn("Why I built GoodDeeds.space", html)
+        self.assertIn("Rohit Gupta", html)
+        self.assertIn('id="not-found-illustration"', html)
+        self.assertIn("Looks like this path wandered off the map", html)
+        self.assertIn("window.renderEditorialEmptyState = renderEditorialEmptyState", js)
+        self.assertIn('id="site-editorial-footer"', html)
+        self.assertIn("Bellevue, WA", html)
+        self.assertIn("support@gooddeeds.space", html)
 
 
 
