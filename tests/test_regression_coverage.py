@@ -6188,11 +6188,14 @@ class TestRegressionCoverage(GoodDeedsTestCase):
             'id="volunteer-search-input"',
             'id="volunteer-category-pills"',
             'id="view-volunteer-profile"',
-            'id="modal-volunteer-connect"',
+            'id="modal-new-dm"',
+            'id="new-dm-volunteer-context"',
             'id="prof-volunteer-section"',
         ):
             self.assertIn(elem_id, html)
         self.assertNotIn('<dialog id="modal-volunteer-profile"', html)
+        self.assertNotIn('<dialog id="modal-volunteer-connect"', html)
+        self.assertNotIn('id="volunteer-connections-panel"', html)
         self.assertIn("window.populateVolunteerProfilePage = populateVolunteerProfilePage", js)
         self.assertIn("window.cancelVolunteerProfileEdit = cancelVolunteerProfileEdit", js)
         self.assertIn('path === "/volunteer-listing"', js)
@@ -8874,7 +8877,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
 
         # 2. Multi-button hero headers stack cleanly without shrink-0 button bars beside text
         for view_id, next_marker in (
-            ('id="view-volunteers"', 'id="volunteer-connections-panel"'),
+            ('id="view-volunteers"', 'id="volunteer-search-input"'),
             ('id="view-analytics"', 'id="analytics-kpi-grid"'),
             ('id="view-service-hours"', 'id="my-volunteer-listing-card"'),
             ('id="view-outbox"', 'id="outbox-transport-status-bar"'),
@@ -8947,6 +8950,35 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn(b_e["item"]["id"], event_ids)
         self.assertNotIn(b_g["item"]["id"], event_ids)
         self.assertNotIn(b_r["item"]["id"], event_ids)
+
+    def test_unified_message_replaces_duplicate_volunteer_connect(self):
+        """
+        Regression test for Option 1 unification of Message & Connect With buttons:
+        1. Duplicate #modal-volunteer-connect and #volunteer-connections-panel are removed.
+        2. #modal-new-dm supports optional volunteer context (#new-dm-volunteer-context + topic chips).
+        3. Profile volunteer card no longer duplicates the header Message button with 'Connect with'.
+        4. Volunteers directory cards standardize on '💬 Message <username>' and delegate to openNewDmModal.
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(base_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html = f.read()
+        with open(os.path.join(base_dir, "static", "app.js"), "r", encoding="utf-8") as f:
+            js = f.read()
+        with open(os.path.join(base_dir, "static", "embed.js"), "r", encoding="utf-8") as f:
+            embed_js = f.read()
+
+        self.assertNotIn('id="modal-volunteer-connect"', html)
+        self.assertNotIn('id="volunteer-connections-panel"', html)
+        self.assertIn('id="new-dm-volunteer-context"', html)
+        self.assertIn('id="new-dm-volunteer-topic-chips"', html)
+        self.assertIn('id="new-dm-volunteer-topic"', html)
+
+        self.assertNotIn("💬 Connect with", js)
+        self.assertIn("💬 Message ${escapeHtml(v.username)}", js)
+        self.assertIn("window.selectNewDmVolunteerTopic = selectNewDmVolunteerTopic", js)
+        self.assertIn("openNewDmModal(vol.user_id, vol.username, {", js)
+        self.assertIn("🤝 Regarding:", js)
+        self.assertIn("💬 Message ↗", embed_js)
 
 
 

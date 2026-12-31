@@ -230,7 +230,7 @@ function renderEmbedContent() {
           </div>
           <div class="pt-2 border-t border-stone-100 flex items-center justify-between gap-2 text-[11px] font-semibold text-stone-500">
             <span class="truncate">📍 ${escapeHtml(v.location_area || "Eastside & Remote")}</span>
-            <a href="/#/volunteers" target="_blank" rel="noopener noreferrer" class="embed-action-btn embed-btn-primary px-2.5 py-1 rounded-lg text-[11px] font-extrabold shrink-0">🤝 Connect ↗</a>
+            <a href="/#/volunteers" target="_blank" rel="noopener noreferrer" class="embed-action-btn embed-btn-primary px-2.5 py-1 rounded-lg text-[11px] font-extrabold shrink-0">💬 Message ↗</a>
           </div>
         </div>
       `;

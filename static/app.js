@@ -6208,8 +6208,8 @@ async function loadUserProfile(targetId) {
           Number(vp.in_person_ok) === 1 ? `<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-stone-100 text-stone-700">📍 In-Person</span>` : ""
         ].filter(Boolean).join("");
         const actionBtn = isSelf
-          ? `<button type="button" onclick="openVolunteerProfileModal()" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm transition touch-target">✏️ Edit Volunteer Listing</button>`
-          : `<button type="button" onclick="openVolunteerConnectModal(${Number(u.id)})" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm transition touch-target">💬 Connect with ${escapeHtml(u.username)}</button>`;
+          ? `<div class="flex flex-wrap items-center gap-2"><button type="button" onclick="openVolunteerProfileModal()" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-sm transition touch-target">✏️ Edit Volunteer Listing</button></div>`
+          : "";
         volBox.classList.remove("hidden");
         volBox.innerHTML = `
           <div class="volunteer-card p-6 sm:p-7 space-y-4">
@@ -6218,7 +6218,7 @@ async function loadUserProfile(targetId) {
                 <span class="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-teal-700">🤝 Active Community Volunteer</span>
                 <h2 class="text-xl sm:text-2xl font-black text-stone-900 break-words">${escapeHtml(vp.headline || "Available to Help")}</h2>
               </div>
-              <div class="flex flex-wrap items-center gap-2">${actionBtn}</div>
+              ${actionBtn}
             </div>
             <div class="flex flex-wrap gap-2">${catsHtml}</div>
             <p class="text-stone-700 text-sm sm:text-base leading-relaxed">${escapeHtml(vp.skills_summary || "")}</p>
@@ -9869,13 +9869,6 @@ async function loadVolunteersDirectory() {
     }
 
     renderVolunteersGrid(list);
-
-    if (currentUser) {
-      loadMyVolunteerConnections();
-    } else {
-      const panel = document.getElementById("volunteer-connections-panel");
-      if (panel) panel.classList.add("hidden");
-    }
   } catch (err) {
     grid.innerHTML = `<div class="col-span-full text-center py-10 text-red-600 font-bold">Could not load volunteers: ${escapeHtml(err.message || "Please try again.")}</div>`;
   }
@@ -9926,7 +9919,7 @@ function renderVolunteersGrid(list) {
     if (Number(v.in_person_ok) === 1) modes.push("📍 In-Person");
     const ctaHtml = isSelf
       ? `<button type="button" onclick="openVolunteerProfileModal()" class="w-full py-2.5 px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-extrabold text-sm transition">✏️ Edit My Listing</button>`
-      : `<button type="button" onclick="openVolunteerConnectModal(${Number(v.user_id)})" class="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-xs transition">💬 Connect with ${escapeHtml(v.username)}</button>`;
+      : `<button type="button" onclick="openVolunteerConnectModal(${Number(v.user_id)})" class="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-xs transition">💬 Message ${escapeHtml(v.username)}</button>`;
 
     return `
       <article class="volunteer-card p-5 flex flex-col justify-between gap-4">
@@ -10222,7 +10215,7 @@ window.handleVolunteerProfileSubmit = handleVolunteerProfileSubmit;
 
 async function openVolunteerConnectModal(volunteerUserId) {
   if (!currentUser) {
-    showToast("Please log in to connect with community volunteers.");
+    showToast("Please log in to message community volunteers.");
     openModal("modal-login");
     return;
   }
@@ -10247,36 +10240,12 @@ async function openVolunteerConnectModal(volunteerUserId) {
     showToast("❌ Could not load volunteer details.");
     return;
   }
-
-  document.getElementById("vol-connect-target-id").value = String(vol.user_id);
-  const titleEl = document.getElementById("vol-connect-modal-title");
-  if (titleEl) titleEl.textContent = `💬 Connect with ${vol.username}`;
-
-  const previewEl = document.getElementById("vol-connect-target-preview");
-  if (previewEl) {
-    const safeAvatar = escapeHtml(sanitizeSafeHttpUrl(vol.avatar_url, "/assets/avatars/avatar-1.svg"));
-    previewEl.innerHTML = `
-      <img src="${safeAvatar}" alt="${escapeHtml(vol.username)}" class="w-11 h-11 rounded-full object-cover border border-teal-300 shrink-0">
-      <div class="min-w-0">
-        <div class="font-black text-sm text-stone-900 truncate">${escapeHtml(vol.username)}</div>
-        <div class="text-xs font-semibold text-stone-600 truncate">${escapeHtml(vol.headline || "Community Volunteer")}</div>
-      </div>
-    `;
-  }
-
-  const catSel = document.getElementById("vol-connect-category");
-  if (catSel) {
-    const cats = (vol.help_categories && vol.help_categories.length > 0)
-      ? vol.help_categories
-      : ["Community Support"];
-    catSel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-  }
-  const msgEl = document.getElementById("vol-connect-message");
-  if (msgEl) msgEl.value = "";
-  const repEl = document.getElementById("vol-connect-reply");
-  if (repEl) repEl.value = "";
-
-  openModal("modal-volunteer-connect");
+  openNewDmModal(vol.user_id, vol.username, {
+    headline: vol.headline || "Community Volunteer",
+    help_categories: Array.isArray(vol.help_categories) ? vol.help_categories : [],
+    availability: vol.availability || "",
+    avatar_url: vol.avatar_url || "/assets/avatars/avatar-1.svg"
+  });
 }
 window.openVolunteerConnectModal = openVolunteerConnectModal;
 
@@ -12082,7 +12051,40 @@ async function startOrOpenDmWithUser(targetUid, username = "") {
 }
 window.startOrOpenDmWithUser = startOrOpenDmWithUser;
 
-async function openNewDmModal(preselectUid = null, preselectUsername = "") {
+function selectNewDmVolunteerTopic(btnEl) {
+  const topicInput = document.getElementById("new-dm-volunteer-topic");
+  const chipsWrap = document.getElementById("new-dm-volunteer-topic-chips");
+  if (!topicInput || !btnEl) return;
+  const val = String(btnEl.dataset.topic || "").trim();
+  const nextVal = (topicInput.value === val) ? "" : val;
+  topicInput.value = nextVal;
+  if (chipsWrap) {
+    chipsWrap.querySelectorAll("button[data-topic]").forEach(el => {
+      const active = (el.dataset.topic === nextVal && nextVal !== "");
+      el.className = active
+        ? "px-2.5 py-1 rounded-full text-xs font-extrabold bg-teal-700 text-white border border-teal-700 transition"
+        : "px-2.5 py-1 rounded-full text-xs font-bold bg-white hover:bg-teal-50 text-teal-900 border border-teal-200 transition";
+    });
+  }
+}
+window.selectNewDmVolunteerTopic = selectNewDmVolunteerTopic;
+
+function clearNewDmVolunteerContext() {
+  const ctxBox = document.getElementById("new-dm-volunteer-context");
+  const topicsWrap = document.getElementById("new-dm-volunteer-topics-wrap");
+  const chipsWrap = document.getElementById("new-dm-volunteer-topic-chips");
+  const topicInput = document.getElementById("new-dm-volunteer-topic");
+  const titleEl = document.getElementById("new-dm-modal-title");
+  const bodyEl = document.getElementById("new-dm-body");
+  if (ctxBox) ctxBox.classList.add("hidden");
+  if (topicsWrap) topicsWrap.classList.add("hidden");
+  if (chipsWrap) chipsWrap.innerHTML = "";
+  if (topicInput) topicInput.value = "";
+  if (titleEl) titleEl.textContent = "💬 New Direct Message";
+  if (bodyEl) bodyEl.placeholder = "Say hello or share how you'd like to connect...";
+}
+
+async function openNewDmModal(preselectUid = null, preselectUsername = "", volunteerContext = null) {
   if (!currentUser) {
     showToast("Please log in to send direct messages.");
     openModal("modal-login");
@@ -12101,6 +12103,7 @@ async function openNewDmModal(preselectUid = null, preselectUsername = "") {
     selWrap.classList.add("hidden");
     selWrap.innerHTML = "";
   }
+  clearNewDmVolunteerContext();
 
   try {
     const res = await apiFetch("/users");
@@ -12112,11 +12115,35 @@ async function openNewDmModal(preselectUid = null, preselectUsername = "") {
 
   if (preselectUid) {
     const found = dmMemberDirectoryCache.find(u => Number(u.id) === Number(preselectUid));
-    selectNewDmRecipient(
-      Number(preselectUid),
-      found ? found.username : (preselectUsername || `member_${preselectUid}`),
-      found ? found.avatar_url : "/assets/avatars/avatar-1.svg"
-    );
+    const displayName = found ? found.username : (preselectUsername || `member_${preselectUid}`);
+    const displayAv = (volunteerContext && volunteerContext.avatar_url)
+      || (found && found.avatar_url)
+      || "/assets/avatars/avatar-1.svg";
+    selectNewDmRecipient(Number(preselectUid), displayName, displayAv);
+
+    if (volunteerContext && typeof volunteerContext === "object") {
+      const ctxBox = document.getElementById("new-dm-volunteer-context");
+      const headlineEl = document.getElementById("new-dm-volunteer-headline");
+      const topicsWrap = document.getElementById("new-dm-volunteer-topics-wrap");
+      const chipsWrap = document.getElementById("new-dm-volunteer-topic-chips");
+      const titleEl = document.getElementById("new-dm-modal-title");
+      if (titleEl) titleEl.textContent = `💬 Message ${displayName}`;
+      if (headlineEl) {
+        const availStr = volunteerContext.availability ? ` · 🕒 ${volunteerContext.availability}` : "";
+        headlineEl.textContent = `${volunteerContext.headline || "Community Volunteer"}${availStr}`;
+      }
+      if (ctxBox) ctxBox.classList.remove("hidden");
+      const cats = Array.isArray(volunteerContext.help_categories) ? volunteerContext.help_categories.filter(Boolean) : [];
+      if (cats.length > 0 && topicsWrap && chipsWrap) {
+        topicsWrap.classList.remove("hidden");
+        chipsWrap.innerHTML = cats.map(c => `
+          <button type="button" data-topic="${escapeHtml(c)}" onclick="selectNewDmVolunteerTopic(this)" class="px-2.5 py-1 rounded-full text-xs font-bold bg-white hover:bg-teal-50 text-teal-900 border border-teal-200 transition">${escapeHtml(c)}</button>
+        `).join("");
+      }
+      if (bodyEl) {
+        bodyEl.placeholder = "Share a quick note about how they can help and your preferred timing...";
+      }
+    }
   } else {
     filterNewDmRecipients("");
   }
@@ -12183,6 +12210,7 @@ function clearNewDmRecipient() {
     selWrap.classList.add("hidden");
     selWrap.innerHTML = "";
   }
+  clearNewDmVolunteerContext();
   filterNewDmRecipients(document.getElementById("new-dm-search")?.value || "");
 }
 window.clearNewDmRecipient = clearNewDmRecipient;
@@ -12190,15 +12218,17 @@ window.clearNewDmRecipient = clearNewDmRecipient;
 async function handleNewDmSubmit(event) {
   event.preventDefault();
   const recipId = Number(document.getElementById("new-dm-recipient-id")?.value || 0);
-  const body = (document.getElementById("new-dm-body")?.value || "").trim();
+  const rawBody = (document.getElementById("new-dm-body")?.value || "").trim();
+  const volTopic = (document.getElementById("new-dm-volunteer-topic")?.value || "").trim();
   if (!recipId) {
     showToast("❌ Please select a member to message.");
     return;
   }
-  if (!body) {
+  if (!rawBody) {
     showToast("❌ Please enter a message.");
     return;
   }
+  const body = volTopic ? `🤝 Regarding: ${volTopic}\n\n${rawBody}` : rawBody;
   const btn = document.getElementById("btn-submit-new-dm");
   if (btn) btn.disabled = true;
   try {
