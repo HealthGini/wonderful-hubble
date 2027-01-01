@@ -2775,6 +2775,81 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
     `;
   })() : "";
 
+  // Short, breezy editorial thank-you row for Kudos in feed streams (breaks vertical template uniformity vs. full Posts/Events)
+  if (isKudos && !isSinglePage && !isCompactSearch) {
+    const inlineSpaceLinks = allGroups.slice(0, 2).map(g =>
+      `<a href="/#/group/${Number(g.id)}" class="text-stone-600 hover:text-teal-800 hover:underline transition">${escapeHtml(formatSpaceLinkLabel(g.name))}</a>`
+    ).join('<span class="text-stone-300" aria-hidden="true">·</span>');
+    const compactReplyLabel = isExpanded
+      ? (commentsCount > 0 ? "Hide replies" : "Hide reply")
+      : (commentsCount > 0 ? `${commentsCount} ${commentsCount === 1 ? "reply" : "replies"}` : "Reply");
+    return `
+      <article id="feed-card-${item.id}" class="py-4 px-5 sm:px-6 ${cardClass} kudos-compact-row">
+        <div class="flex items-start gap-3.5">
+          <a href="/#/user/${item.recipient_id}" class="shrink-0 mt-0.5">
+            ${renderMemberAvatar(item.recipient_avatar || item.author_avatar, item.recipient_name || "Member", "w-8 h-8 text-xs")}
+          </a>
+          <div class="flex-1 min-w-0 space-y-1.5">
+            <div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm leading-snug">
+              <a href="/#/user/${item.recipient_id}" class="font-semibold text-stone-900 hover:text-teal-800 transition">${recipientName}</a>
+              <span class="text-stone-500 text-xs">thanked by</span>
+              <a href="/#/user/${item.author_id}" class="font-semibold text-stone-800 hover:text-teal-800 hover:underline transition">${authorName}</a>
+              <span class="text-stone-300 text-xs" aria-hidden="true">·</span>
+              <span class="text-xs text-stone-500">${renderFormattedTimeTag(item.created_at)}</span>
+              ${inlineSpaceLinks ? `<span class="text-stone-300 text-xs" aria-hidden="true">·</span><span class="text-xs inline-flex items-center gap-1">${inlineSpaceLinks}</span>` : ""}
+            </div>
+
+            <div class="text-[15px] text-stone-800 leading-relaxed break-words">
+              <div id="kudos-body-content-${item.id}" data-collapsible-body="${isLongBody ? '1' : '0'}" class="post-rich-content ${isLongBody && !isPostTextExpanded ? 'post-content-collapsed ' : ''}kudos-rich-content min-w-0">${renderFormattedPostContent(escapeHtml(item.content))}</div>
+              ${shouldTruncatePost ? `
+                <button type="button" id="btn-toggle-post-text-${item.id}" onclick="togglePostFullText(${item.id})" aria-expanded="${isPostTextExpanded ? 'true' : 'false'}" class="post-expand-btn inline-flex items-center mt-0.5 text-teal-800 hover:underline text-xs font-semibold cursor-pointer">
+                  <span id="post-text-toggle-label-${item.id}">${isPostTextExpanded ? "Show less" : "Read more"}</span>
+                </button>
+              ` : ""}
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${reactionsHtml}
+                <button type="button" onclick="toggleCommentsStream(${item.id})" class="sh-action-btn px-2 py-0.5 rounded-full text-xs font-medium text-stone-600 hover:text-teal-800 hover:bg-stone-100 transition inline-flex items-center gap-1">
+                  ${gdIcon("message", "w-3.5 h-3.5 text-stone-500")}
+                  <span id="comments-toggle-icon-${item.id}">${compactReplyLabel}</span>
+                </button>
+                <button type="button" onclick="copyItemShareLink('${itemLink}')" class="sh-action-btn px-2 py-0.5 rounded-full text-xs font-medium text-stone-500 hover:text-teal-800 hover:bg-stone-100 transition inline-flex items-center gap-1">
+                  ${gdIcon("link", "w-3.5 h-3.5")}<span>Copy link</span>
+                </button>
+              </div>
+              <div class="flex items-center gap-1">
+                ${currentUser && Number(currentUser.id) !== Number(item.author_id) ? `
+                  <button type="button" onclick="openReportModal('KUDOS', ${item.id})" class="sh-action-btn text-xs font-medium text-stone-500 hover:text-amber-800 px-2 py-0.5 rounded-lg hover:bg-stone-100 transition inline-flex items-center gap-1" title="Report content">
+                    ${gdIcon("flag", "w-3.5 h-3.5")}<span>Report</span>
+                  </button>
+                ` : ""}
+                ${canDeleteItem ? `
+                  <button type="button" id="btn-delete-item-${item.id}" onclick="deleteFeedItem(${item.id}, 'KUDOS', ${(item.groups || []).length})" class="sh-action-btn text-xs font-medium text-stone-500 hover:text-red-700 px-2 py-0.5 rounded-lg hover:bg-red-50 transition inline-flex items-center gap-1" title="Delete Kudos">
+                    ${gdIcon("trash", "w-3.5 h-3.5")}<span>Delete</span>
+                  </button>
+                ` : ""}
+              </div>
+            </div>
+
+            <div id="comments-stream-box-${item.id}" class="${commentsBoxClass} mt-1 border-t border-stone-100">
+              ${commentsCount > 0 ? `
+                <div class="divide-y divide-stone-100">${commentsHtml}</div>
+              ` : `
+                <p class="text-xs text-stone-500 italic py-0.5">No replies yet. Leave a note below.</p>
+              `}
+              <form onsubmit="handleCommentSubmit(event, ${item.id})" class="flex gap-2 pt-2">
+                <input type="text" placeholder="Add a reply..." required class="flex-1 px-3 py-2 rounded-lg border border-stone-300 font-normal text-sm bg-[#faf8f4] focus:bg-white focus:border-teal-700 transition">
+                <button type="submit" class="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold text-xs rounded-lg transition touch-target shrink-0">Reply</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </article>
+    `;
+  }
+
   return `
     <article id="feed-card-${item.id}" ${isCompactSearch ? `data-search-card-id="${item.id}"` : ""} class="${isCompactSearch && !isCardExpanded ? 'p-4 sm:p-5 space-y-2.5' : (isSinglePage ? 'p-6 sm:p-8 space-y-5' : 'p-5 sm:p-6 space-y-3')} ${cardClass}">
       

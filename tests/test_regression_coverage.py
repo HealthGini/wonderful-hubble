@@ -9163,6 +9163,13 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("gd-reaction-picker", js)
         self.assertIn("window.renderMemberAvatar = renderMemberAvatar", js)
         self.assertIn("window.computeAvatarInitials = computeAvatarInitials", js)
+        # 9. Compact 2-line Kudos rows for feed rhythm, tight footer spacing, and unified 'Join Today' CTA
+        self.assertIn("kudos-compact-row", js)
+        self.assertIn('id="site-editorial-footer" class="bg-[#f2efe9] text-stone-700 py-10 border-t border-stone-200 mt-6"', html)
+        closing_start = html.find('id="landing-closing-cta"')
+        closing_end = html.find("</section>", closing_start)
+        self.assertIn("Join Today", html[closing_start:closing_end])
+        self.assertNotIn("Join free", html[closing_start:closing_end])
 
 
 
