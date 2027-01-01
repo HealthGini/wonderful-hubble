@@ -511,6 +511,23 @@
           </div>
           <span id="landing-mode-helper-label" class="hidden"></span>
         </div>
+        <div id="landing-quick-type-tabs" class="gd-quick-type-bar" role="group" aria-label="Filter highlights by content type">
+          <button type="button" data-feed-tab="all" aria-pressed="true" onclick="selectQuickFeedType('landing', 'all')" class="gd-quick-type-tab">
+            <span>All</span>
+          </button>
+          <button type="button" data-feed-tab="kudos" aria-pressed="false" onclick="selectQuickFeedType('landing', 'kudos')" class="gd-quick-type-tab">
+            <svg class="gd-icon w-3.5 h-3.5 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span>Kudos</span>
+          </button>
+          <button type="button" data-feed-tab="posts" aria-pressed="false" onclick="selectQuickFeedType('landing', 'posts')" class="gd-quick-type-tab">
+            <svg class="gd-icon w-3.5 h-3.5 text-stone-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span>Posts</span>
+          </button>
+          <button type="button" data-feed-tab="events" aria-pressed="false" onclick="selectQuickFeedType('landing', 'events')" class="gd-quick-type-tab">
+            <svg class="gd-icon w-3.5 h-3.5 text-teal-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
+            <span>Events</span>
+          </button>
+        </div>
         <div id="landing-space-info-banner" class="hidden animate-fadeIn my-4"></div>
         <div id="landing-search-results-toolbar" class="hidden mb-4"></div>
         <div id="landing-public-feed-preview" class="gd-bulletin-stream">
@@ -744,6 +761,25 @@
           </form>
         </div>
         <span id="feed-mode-helper-label" class="hidden"></span>
+      </div>
+
+      <!-- Quick Type Switcher & Visual Legend (All · Kudos · Posts · Events) -->
+      <div id="feed-quick-type-tabs" class="gd-quick-type-bar" role="group" aria-label="Filter community feed by content type">
+        <button type="button" data-feed-tab="all" aria-pressed="true" onclick="selectQuickFeedType('feed', 'all')" class="gd-quick-type-tab">
+          <span>All</span>
+        </button>
+        <button type="button" data-feed-tab="kudos" aria-pressed="false" onclick="selectQuickFeedType('feed', 'kudos')" class="gd-quick-type-tab">
+          <svg class="gd-icon w-3.5 h-3.5 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span>Kudos</span>
+        </button>
+        <button type="button" data-feed-tab="posts" aria-pressed="false" onclick="selectQuickFeedType('feed', 'posts')" class="gd-quick-type-tab">
+          <svg class="gd-icon w-3.5 h-3.5 text-stone-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          <span>Posts</span>
+        </button>
+        <button type="button" data-feed-tab="events" aria-pressed="false" onclick="selectQuickFeedType('feed', 'events')" class="gd-quick-type-tab">
+          <svg class="gd-icon w-3.5 h-3.5 text-teal-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
+          <span>Events</span>
+        </button>
       </div>
 
       <!-- Compact Search / Filter Results Toolbar -->

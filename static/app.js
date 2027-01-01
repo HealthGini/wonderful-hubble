@@ -308,16 +308,31 @@ function parseEditorialEventDate(rawDate) {
   if (!s) return null;
   const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  const monthsTitle = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   if (isoMatch) {
+    const y = Number(isoMatch[1]);
     const mIdx = Number(isoMatch[2]) - 1;
     const day = Number(isoMatch[3]);
     if (mIdx >= 0 && mIdx < 12 && day >= 1 && day <= 31) {
-      return { month: months[mIdx], day: String(day), year: isoMatch[1] };
+      const localDt = new Date(y, mIdx, day);
+      const wd = weekdays[localDt.getDay()];
+      return {
+        month: months[mIdx],
+        day: String(day),
+        year: String(y),
+        label: `${wd}, ${monthsTitle[mIdx]} ${day}, ${y}`
+      };
     }
   }
   const dt = new Date(s);
   if (!isNaN(dt.getTime())) {
-    return { month: months[dt.getMonth()], day: String(dt.getDate()), year: String(dt.getFullYear()) };
+    return {
+      month: months[dt.getMonth()],
+      day: String(dt.getDate()),
+      year: String(dt.getFullYear()),
+      label: `${weekdays[dt.getDay()]}, ${monthsTitle[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`
+    };
   }
   return null;
 }
@@ -2410,16 +2425,17 @@ function renderSearchResultsToolbar(count, isLanding = false) {
   const toolbarEl = document.getElementById(toolbarId);
   if (!toolbarEl) return;
 
-  if (!isSearchOrTypeFilterActive(isLanding) || count === 0) {
-    toolbarEl.classList.add("hidden");
-    toolbarEl.innerHTML = "";
-    return;
-  }
-
   const query = isLanding ? landingSearchFilter : currentSearch;
   const formatFilter = isLanding ? landingFormatFilter : currentFormatFilter;
   const categoryFilter = isLanding ? landingCategoryFilter : currentCategoryFilter;
   const typeFilter = isLanding ? landingTypeFilter : currentTypeFilter;
+  const hasTextSearch = Boolean(query && query.trim());
+
+  if ((!hasTextSearch && !categoryFilter) || count === 0) {
+    toolbarEl.classList.add("hidden");
+    toolbarEl.innerHTML = "";
+    return;
+  }
 
   const activeChips = [];
   if (formatFilter === "EVENT") activeChips.push("Events");
@@ -2427,7 +2443,7 @@ function renderSearchResultsToolbar(count, isLanding = false) {
   if (categoryFilter) activeChips.push(escapeHtml(categoryFilter));
   if (typeFilter === "KUDOS") activeChips.push("Kudos only");
   else if (typeFilter === "POST" && !formatFilter) activeChips.push("Posts only");
-  if (query && query.trim()) activeChips.push(`“${escapeHtml(query.trim())}”`);
+  if (hasTextSearch) activeChips.push(`“${escapeHtml(query.trim())}”`);
 
   const btnId = isLanding ? "btn-landing-expand-all-cards" : "btn-expand-all-cards";
   const clearFn = isLanding ? "clearLandingSearchInput()" : "clearAllFilters()";
@@ -2443,9 +2459,11 @@ function renderSearchResultsToolbar(count, isLanding = false) {
         ${activeChips.map(c => `<span class="px-2.5 py-0.5 rounded-full bg-white border border-stone-300 text-stone-800 font-medium text-xs">${c}</span>`).join("")}
       </div>
       <div class="flex items-center gap-2 shrink-0">
-        <button type="button" id="${btnId}" onclick="toggleExpandAllSearchCards()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white transition touch-target inline-flex items-center gap-1.5">
-          <span>${expandAllSearchCards ? "▲ Collapse All Cards" : "▼ Expand All Cards"}</span>
-        </button>
+        ${hasTextSearch ? `
+          <button type="button" id="${btnId}" onclick="toggleExpandAllSearchCards()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white transition touch-target inline-flex items-center gap-1.5">
+            <span>${expandAllSearchCards ? "▲ Collapse All Cards" : "▼ Expand All Cards"}</span>
+          </button>
+        ` : ""}
         <button type="button" onclick="${clearFn}" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 transition touch-target">
           Reset
         </button>
@@ -2496,9 +2514,9 @@ window.getItemSubtypes = getItemSubtypes;
 function renderSubtypeBadgesHtml(subtypes) {
   const list = (Array.isArray(subtypes) && subtypes.length > 0) ? subtypes : ["GENERAL"];
   if (list.includes("EVENT")) {
-    return `<span class="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900">${gdIcon("calendar", "w-3.5 h-3.5 text-amber-700")}<span>Event</span></span>`;
+    return `<span class="gd-type-pill gd-type-event">${gdIcon("calendar", "w-3.5 h-3.5 text-teal-800")}<span>Event</span></span>`;
   }
-  return `<span class="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-900">${gdIcon("pen", "w-3.5 h-3.5 text-teal-700")}<span>Post</span></span>`;
+  return `<span class="gd-type-pill gd-type-post">${gdIcon("pen", "w-3.5 h-3.5 text-stone-700")}<span>Post</span></span>`;
 }
 window.renderSubtypeBadgesHtml = renderSubtypeBadgesHtml;
 
@@ -2521,22 +2539,100 @@ function toggleSearchFilters(prefix) {
 }
 window.toggleSearchFilters = toggleSearchFilters;
 
+function syncQuickTypeTabs(prefix) {
+  const bar = document.getElementById(`${prefix}-quick-type-tabs`);
+  if (!bar) return;
+  const typeVal = prefix === "landing" ? landingTypeFilter : currentTypeFilter;
+  const fmtVal = prefix === "landing" ? landingFormatFilter : currentFormatFilter;
+  let active = "all";
+  if (typeVal === "KUDOS") active = "kudos";
+  else if (fmtVal === "EVENT") active = "events";
+  else if (fmtVal === "POSTS" || fmtVal === "GENERAL" || fmtVal === "RESOURCE" || typeVal === "POST") active = "posts";
+
+  bar.querySelectorAll("[data-feed-tab]").forEach(btn => {
+    const isMatch = btn.getAttribute("data-feed-tab") === active;
+    btn.setAttribute("aria-pressed", isMatch ? "true" : "false");
+  });
+}
+window.syncQuickTypeTabs = syncQuickTypeTabs;
+
+function selectQuickFeedType(prefix, mode) {
+  const cleanMode = String(mode || "all").toLowerCase();
+  const isLanding = prefix === "landing";
+  if (isLanding) {
+    if (cleanMode === "kudos") {
+      landingTypeFilter = "KUDOS";
+      landingFormatFilter = "";
+    } else if (cleanMode === "posts") {
+      landingTypeFilter = "POST";
+      landingFormatFilter = "POSTS";
+    } else if (cleanMode === "events") {
+      landingTypeFilter = "POST";
+      landingFormatFilter = "EVENT";
+    } else {
+      landingTypeFilter = "";
+      landingFormatFilter = "";
+    }
+    const tSel = document.getElementById("landing-type-select");
+    if (tSel) tSel.value = landingTypeFilter;
+    document.querySelectorAll(".landing-format-pill").forEach(el => {
+      const onclickAttr = el.getAttribute("onclick") || "";
+      if (landingFormatFilter !== "" && onclickAttr.includes(`'${landingFormatFilter}'`)) {
+        el.className = "landing-format-pill shrink-0 px-3 py-1 rounded-lg font-semibold text-xs bg-teal-700 text-white transition border border-teal-700 inline-flex items-center gap-1.5";
+      } else {
+        el.className = "landing-format-pill shrink-0 px-3 py-1 rounded-lg font-medium text-xs bg-white hover:bg-stone-100 text-stone-700 transition border border-stone-300 inline-flex items-center gap-1.5";
+      }
+    });
+    updateLandingThemePillsCollapseUI();
+    syncQuickTypeTabs("landing");
+    loadLandingPreview();
+  } else {
+    currentMyKudosMode = "";
+    currentMyPostsMode = "";
+    currentFilterUserId = null;
+    if (cleanMode === "kudos") {
+      currentTypeFilter = "KUDOS";
+      currentFormatFilter = "";
+    } else if (cleanMode === "posts") {
+      currentTypeFilter = "POST";
+      currentFormatFilter = "POSTS";
+    } else if (cleanMode === "events") {
+      currentTypeFilter = "POST";
+      currentFormatFilter = "EVENT";
+    } else {
+      currentTypeFilter = "";
+      currentFormatFilter = "";
+    }
+    const tSel = document.getElementById("feed-type-select");
+    if (tSel) tSel.value = currentTypeFilter;
+    document.querySelectorAll(".format-pill").forEach(el => {
+      const onclickAttr = el.getAttribute("onclick") || "";
+      if (currentFormatFilter !== "" && onclickAttr.includes(`'${currentFormatFilter}'`)) {
+        el.className = "format-pill shrink-0 px-3 py-1 rounded-lg font-semibold text-xs bg-teal-700 text-white transition border border-teal-700 inline-flex items-center gap-1.5";
+      } else {
+        el.className = "format-pill shrink-0 px-3 py-1 rounded-lg font-medium text-xs bg-white hover:bg-stone-100 text-stone-700 transition border border-stone-300 inline-flex items-center gap-1.5";
+      }
+    });
+    updateThemePillsCollapseUI();
+    syncQuickTypeTabs("feed");
+    loadFeed();
+  }
+}
+window.selectQuickFeedType = selectQuickFeedType;
+
 function syncMobileFiltersBadge(prefix) {
+  syncQuickTypeTabs(prefix);
   const badge = document.getElementById(`${prefix}-filters-active-badge`);
   if (!badge) return;
   let count = 0;
   if (prefix === "landing") {
     if (landingCategoryFilter) count += 1;
     if (landingGroupFilter && landingGroupFilter !== "my_spaces") count += 1;
-    if (landingTypeFilter) count += 1;
     if (landingThemeFilter) count += 1;
-    if (landingFormatFilter) count += 1;
   } else {
     if (currentCategoryFilter) count += 1;
     if (currentGroupFilter && currentGroupFilter !== "my_spaces") count += 1;
-    if (currentTypeFilter) count += 1;
     if (currentTheme) count += 1;
-    if (currentFormatFilter) count += 1;
   }
   badge.textContent = String(count);
   badge.classList.toggle("hidden", count === 0);
@@ -2708,7 +2804,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
 
   const postSubtypeBadge = (!isKudos)
     ? renderSubtypeBadgesHtml(itemSubtypes)
-    : `<span class="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900">${gdIcon("star", "w-3.5 h-3.5 text-amber-700")}<span>Kudos</span></span>`;
+    : `<span class="gd-type-pill gd-type-kudos">${gdIcon("star", "w-3.5 h-3.5 text-amber-800")}<span>Kudos</span></span>`;
 
   const categoryBadge = (!isKudos && item.category)
     ? `<span class="text-stone-300 select-none" aria-hidden="true">·</span><button type="button" data-category="${escapeHtml(item.category)}" onclick="filterByCategory(this.dataset.category)" class="card-topic-link inline-flex items-center text-xs font-medium text-stone-500 hover:text-teal-800 hover:underline transition" title="Filter by topic: ${escapeHtml(item.category)}">${escapeHtml(item.category)}</button>`
@@ -2788,7 +2884,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
     `;
   })() : "";
 
-  // Short, breezy editorial thank-you row for Kudos in feed streams (breaks vertical template uniformity vs. full Posts/Events)
+  // Short, warm editorial gratitude row for Kudos in feed streams (distinct amber-tinted surface, pill, and compact thank-you note layout)
   if (isKudos && !isSinglePage && !isCompactSearch) {
     const inlineSpaceLinks = allGroups.slice(0, 2).map(g =>
       `<a href="/#/group/${Number(g.id)}" class="text-stone-600 hover:text-teal-800 hover:underline transition">${escapeHtml(formatSpaceLinkLabel(g.name))}</a>`
@@ -2799,20 +2895,23 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
     return `
       <article id="feed-card-${item.id}" class="py-4 px-5 sm:px-6 ${cardClass} kudos-compact-row">
         <div class="flex items-start gap-3.5">
-          <a href="/#/user/${item.recipient_id}" class="shrink-0 mt-0.5">
-            ${renderMemberAvatar(item.recipient_avatar || item.author_avatar, item.recipient_name || "Member", "w-8 h-8 text-xs")}
+          <a href="/#/user/${item.recipient_id}" class="shrink-0 mt-0.5 rounded-full ring-2 ring-amber-700/25">
+            ${renderMemberAvatar(item.recipient_avatar || item.author_avatar, item.recipient_name || "Member", "w-9 h-9 text-xs")}
           </a>
           <div class="flex-1 min-w-0 space-y-1.5">
-            <div class="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm leading-snug">
-              <a href="/#/user/${item.recipient_id}" class="font-semibold text-stone-900 hover:text-teal-800 transition">${recipientName}</a>
-              <span class="text-stone-500 text-xs">thanked by</span>
-              <a href="/#/user/${item.author_id}" class="font-semibold text-stone-800 hover:text-teal-800 hover:underline transition">${authorName}</a>
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm leading-snug">
+              <span class="gd-type-pill gd-type-kudos">${gdIcon("star", "w-3 h-3 text-amber-800")}<span>Kudos</span></span>
+              <span class="inline-flex flex-wrap items-baseline gap-x-1.5">
+                <a href="/#/user/${item.recipient_id}" class="font-semibold text-stone-900 hover:text-teal-800 transition">${recipientName}</a>
+                <span class="text-stone-500 text-xs">thanked by</span>
+                <a href="/#/user/${item.author_id}" class="font-semibold text-stone-800 hover:text-teal-800 hover:underline transition">${authorName}</a>
+              </span>
               <span class="text-stone-300 text-xs" aria-hidden="true">·</span>
-              <span class="text-xs text-stone-500">${renderFormattedTimeTag(item.created_at)}</span>
+              <span class="text-xs text-stone-600">${renderFormattedTimeTag(item.created_at)}</span>
               ${inlineSpaceLinks ? `<span class="text-stone-300 text-xs" aria-hidden="true">·</span><span class="text-xs inline-flex items-center gap-1">${inlineSpaceLinks}</span>` : ""}
             </div>
 
-            <div class="text-[15px] text-stone-800 leading-relaxed break-words">
+            <div class="text-[15px] text-stone-900 leading-relaxed break-words">
               <div id="kudos-body-content-${item.id}" data-collapsible-body="${isLongBody ? '1' : '0'}" class="post-rich-content ${isLongBody && !isPostTextExpanded ? 'post-content-collapsed ' : ''}kudos-rich-content min-w-0">${renderFormattedPostContent(escapeHtml(item.content))}</div>
               ${shouldTruncatePost ? `
                 <button type="button" id="btn-toggle-post-text-${item.id}" onclick="togglePostFullText(${item.id})" aria-expanded="${isPostTextExpanded ? 'true' : 'false'}" class="post-expand-btn inline-flex items-center mt-0.5 text-teal-800 hover:underline text-xs font-semibold cursor-pointer">
@@ -2824,17 +2923,17 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
             <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div class="flex flex-wrap items-center gap-1.5">
                 ${reactionsHtml}
-                <button type="button" onclick="toggleCommentsStream(${item.id})" class="sh-action-btn px-2 py-0.5 rounded-full text-xs font-medium text-stone-600 hover:text-teal-800 hover:bg-stone-100 transition inline-flex items-center gap-1">
+                <button type="button" onclick="toggleCommentsStream(${item.id})" class="sh-action-btn px-2 py-0.5 rounded-full text-xs font-medium text-stone-600 hover:text-teal-800 hover:bg-white/70 transition inline-flex items-center gap-1">
                   ${gdIcon("message", "w-3.5 h-3.5 text-stone-500")}
                   <span id="comments-toggle-icon-${item.id}">${compactReplyLabel}</span>
                 </button>
-                <button type="button" onclick="copyItemShareLink('${itemLink}')" class="sh-action-btn px-2 py-0.5 rounded-full text-xs font-medium text-stone-500 hover:text-teal-800 hover:bg-stone-100 transition inline-flex items-center gap-1">
+                <button type="button" onclick="copyItemShareLink('${itemLink}')" class="sh-action-btn px-2 py-0.5 rounded-full text-xs font-medium text-stone-600 hover:text-teal-800 hover:bg-white/70 transition inline-flex items-center gap-1">
                   ${gdIcon("link", "w-3.5 h-3.5")}<span>Copy link</span>
                 </button>
               </div>
               <div class="flex items-center gap-1">
                 ${currentUser && Number(currentUser.id) !== Number(item.author_id) ? `
-                  <button type="button" onclick="openReportModal('KUDOS', ${item.id})" class="sh-action-btn text-xs font-medium text-stone-500 hover:text-amber-800 px-2 py-0.5 rounded-lg hover:bg-stone-100 transition inline-flex items-center gap-1" title="Report content">
+                  <button type="button" onclick="openReportModal('KUDOS', ${item.id})" class="sh-action-btn text-xs font-medium text-stone-500 hover:text-amber-800 px-2 py-0.5 rounded-lg hover:bg-white/70 transition inline-flex items-center gap-1" title="Report content">
                     ${gdIcon("flag", "w-3.5 h-3.5")}<span>Report</span>
                   </button>
                 ` : ""}
@@ -2846,14 +2945,14 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
               </div>
             </div>
 
-            <div id="comments-stream-box-${item.id}" class="${commentsBoxClass} mt-1 border-t border-stone-100">
+            <div id="comments-stream-box-${item.id}" class="${commentsBoxClass} mt-1 border-t border-amber-900/10">
               ${commentsCount > 0 ? `
-                <div class="divide-y divide-stone-100">${commentsHtml}</div>
+                <div class="divide-y divide-amber-900/10">${commentsHtml}</div>
               ` : `
                 <p class="text-xs text-stone-500 italic py-0.5">No replies yet. Leave a note below.</p>
               `}
               <form onsubmit="handleCommentSubmit(event, ${item.id})" class="flex gap-2 pt-2">
-                <input type="text" placeholder="Add a reply..." required class="flex-1 px-3 py-2 rounded-lg border border-stone-300 font-normal text-sm bg-[#faf8f4] focus:bg-white focus:border-teal-700 transition">
+                <input type="text" placeholder="Add a reply..." required class="flex-1 px-3 py-2 rounded-lg border border-stone-300 font-normal text-sm bg-white focus:border-teal-700 transition">
                 <button type="submit" class="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold text-xs rounded-lg transition touch-target shrink-0">Reply</button>
               </form>
             </div>
@@ -2957,20 +3056,28 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
       return `
         <article id="feed-card-${item.id}" class="py-5 px-5 sm:px-6 ${cardClass} event-feed-row">
           <div class="flex items-start gap-4">
-            <div class="w-14 shrink-0 rounded-lg border border-amber-800/25 bg-[#fdf8ef] text-center py-2 px-1 mt-0.5" aria-label="${escapeHtml(item.event_date || 'Community event')}">
+            <div class="w-14 shrink-0 rounded-lg overflow-hidden border border-teal-800/30 bg-white text-center mt-0.5 shadow-2xs" aria-label="${escapeHtml(item.event_date || 'Community event')}">
               ${parsedEvDate ? `
-                <div class="text-[10px] font-bold tracking-wider text-amber-800 leading-none">${parsedEvDate.month}</div>
-                <div class="font-heading text-2xl font-semibold text-stone-900 leading-tight mt-0.5">${parsedEvDate.day}</div>
+                <div class="bg-teal-700 text-white text-[10px] font-bold tracking-wider uppercase py-1 leading-none">${parsedEvDate.month}</div>
+                <div class="font-heading text-2xl font-semibold text-stone-900 leading-none py-1.5">${parsedEvDate.day}</div>
               ` : `
-                <div class="flex justify-center py-1 text-amber-700">${gdIcon("calendar", "w-5 h-5")}</div>
+                <div class="bg-teal-700 text-white text-[10px] font-bold tracking-wider uppercase py-1 leading-none">EVENT</div>
+                <div class="py-1.5 flex flex-col items-center justify-center gap-0.5 text-teal-800">
+                  ${gdIcon("calendar", "w-4 h-4")}
+                  <span class="text-[10px] font-bold tracking-wide uppercase leading-none">TBD</span>
+                </div>
               `}
             </div>
             <div class="flex-1 min-w-0 space-y-2">
-              <div class="space-y-1">
+              <div class="space-y-1.5">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <span class="gd-type-pill gd-type-event">${gdIcon("calendar", "w-3 h-3 text-teal-800")}<span>Event</span></span>
+                  <span class="font-semibold text-teal-900">${parsedEvDate ? escapeHtml(parsedEvDate.label) : "Upcoming event"}</span>
+                  ${rawEventTime ? `<span class="text-stone-300" aria-hidden="true">·</span><span class="font-semibold text-teal-900 inline-flex items-center gap-1">${gdIcon("clock", "w-3.5 h-3.5 text-teal-700")}<span>${escapeHtml(rawEventTime)}</span></span>` : ""}
+                </div>
                 ${item.title ? `<h2 class="text-lg sm:text-xl font-semibold text-stone-900 tracking-tight leading-snug font-heading"><a href="${itemLink}" class="hover:text-teal-800 transition">${escapeHtml(item.title)}</a></h2>` : ""}
-                <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-stone-500">
-                  ${rawEventTime ? `<span class="font-semibold text-amber-900 inline-flex items-center gap-1">${gdIcon("clock", "w-3.5 h-3.5 text-amber-700")}<span>${escapeHtml(rawEventTime)}</span></span><span class="text-stone-300" aria-hidden="true">·</span>` : ""}
-                  <a href="/#/user/${item.author_id}" class="font-medium text-stone-700 hover:text-teal-800 hover:underline transition">${authorName}</a>
+                <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-stone-600">
+                  <a href="/#/user/${item.author_id}" class="font-medium text-stone-800 hover:text-teal-800 hover:underline transition">${authorName}</a>
                   ${categoryBadge}
                   ${inlineSpacesMeta}
                 </div>
@@ -2985,16 +3092,19 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
 
     return `
       <article id="feed-card-${item.id}" class="py-5 px-5 sm:px-6 ${cardClass} post-feed-row space-y-2">
-        <div class="space-y-1">
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+            <span class="gd-type-pill gd-type-post">${gdIcon("pen", "w-3 h-3 text-stone-700")}<span>Post</span></span>
+            ${categoryBadge}
+          </div>
           ${item.title ? `<h2 class="text-lg sm:text-xl font-semibold text-stone-900 tracking-tight leading-snug font-heading"><a href="${itemLink}" class="hover:text-teal-800 transition">${escapeHtml(item.title)}</a></h2>` : ""}
-          <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-stone-500">
-            <a href="/#/user/${item.author_id}" class="inline-flex items-center gap-1.5 font-medium text-stone-700 hover:text-teal-800 hover:underline transition">
+          <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-stone-600">
+            <a href="/#/user/${item.author_id}" class="inline-flex items-center gap-1.5 font-medium text-stone-800 hover:text-teal-800 hover:underline transition">
               ${renderMemberAvatar(item.author_avatar, item.author_name || "Anonymous", "w-5 h-5 text-[10px]")}
               <span>${authorName}</span>
             </a>
             <span class="text-stone-300" aria-hidden="true">·</span>
             <span>${renderFormattedTimeTag(item.created_at)}</span>
-            ${categoryBadge}
             ${inlineSpacesMeta}
           </div>
         </div>
@@ -3258,7 +3368,8 @@ async function loadLandingPreview(isLoadMore = false) {
   const loadMoreContainer = document.getElementById("landing-load-more-container");
   if (!container) return;
 
-  const isCompactSearch = isSearchOrTypeFilterActive(true);
+  const hasFilterOrSearch = isSearchOrTypeFilterActive(true);
+  const isCompactSearch = Boolean(landingSearchFilter && landingSearchFilter.trim());
   if (!isLoadMore) {
     chatFilterActive.landing = false;
     landingPreviewOffset = 0;
@@ -3272,7 +3383,7 @@ async function loadLandingPreview(isLoadMore = false) {
   let reqOffset = landingPreviewOffset;
 
   let url = `/feed?sort=smart&limit=${reqLimit}&offset=${reqOffset}&`;
-  if (!isCompactSearch && !landingGroupFilter && !landingThemeFilter) {
+  if (!hasFilterOrSearch && !landingGroupFilter && !landingThemeFilter) {
     url += "exclude_past_events=1&diversify=1&";
   }
   if (landingGroupFilter) url += `group_id=${encodeURIComponent(landingGroupFilter)}&`;
@@ -3365,7 +3476,7 @@ async function loadFeed(isLoadMore = false, isReload = false) {
   const loadMoreContainer = document.getElementById("feed-load-more-container");
   if (!container) return;
 
-  const isCompactSearch = isSearchOrTypeFilterActive(false);
+  const isCompactSearch = Boolean(currentSearch && currentSearch.trim());
 
   if (!isLoadMore && !isReload) {
     chatFilterActive.feed = false;
@@ -3517,6 +3628,11 @@ function filterByFormat(fmt) {
     currentFormatFilter = "";
   } else {
     currentFormatFilter = fmt;
+    if (currentTypeFilter === "KUDOS") {
+      currentTypeFilter = "";
+      const tSel = document.getElementById("feed-type-select");
+      if (tSel) tSel.value = "";
+    }
   }
   document.querySelectorAll(".format-pill").forEach(el => {
     const onclickAttr = el.getAttribute("onclick") || "";
@@ -3650,6 +3766,12 @@ window.filterLandingByCategory = filterLandingByCategory;
 
 function filterByType(type) {
   currentTypeFilter = type;
+  if (type === "KUDOS") {
+    currentFormatFilter = "";
+    document.querySelectorAll(".format-pill").forEach(el => {
+      el.className = "format-pill shrink-0 px-3 py-1 rounded-lg font-medium text-xs bg-white hover:bg-stone-100 text-stone-700 transition border border-stone-300 inline-flex items-center gap-1.5";
+    });
+  }
   currentMyKudosMode = "";
   currentMyPostsMode = "";
   loadFeed();
@@ -7971,6 +8093,12 @@ async function filterLandingByGroup(gid) {
 
 function filterLandingByType(type) {
   landingTypeFilter = type;
+  if (type === "KUDOS") {
+    landingFormatFilter = "";
+    document.querySelectorAll(".landing-format-pill").forEach(el => {
+      el.className = "landing-format-pill shrink-0 px-3 py-1 rounded-lg font-medium text-xs bg-white hover:bg-stone-100 text-stone-700 transition border border-stone-300 inline-flex items-center gap-1.5";
+    });
+  }
   loadLandingPreview();
 }
 
@@ -7999,6 +8127,11 @@ function filterLandingByFormat(fmt) {
     landingFormatFilter = "";
   } else {
     landingFormatFilter = fmt;
+    if (landingTypeFilter === "KUDOS") {
+      landingTypeFilter = "";
+      const tSel = document.getElementById("landing-type-select");
+      if (tSel) tSel.value = "";
+    }
   }
   document.querySelectorAll(".landing-format-pill").forEach(el => {
     const onclickAttr = el.getAttribute("onclick") || "";

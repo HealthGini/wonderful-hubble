@@ -2475,10 +2475,10 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertEqual(status_feed2, 200)
         self.assertEqual(feed_body2["feed"][0]["id"], kudos_id)
 
-        # (b) Visual distinction between Kudos, Posts, and Events in renderFeedCard (line icons + sentence case)
-        self.assertIn('gdIcon("star", "w-3.5 h-3.5 text-amber-700")}<span>Kudos</span>', js)
-        self.assertIn('gdIcon("pen", "w-3.5 h-3.5 text-teal-700")}<span>Post</span>', js)
-        self.assertIn('gdIcon("calendar", "w-3.5 h-3.5 text-amber-700")}<span>Event</span>', js)
+        # (b) Visual distinction between Kudos, Posts, and Events in renderFeedCard (color-coded editorial pills + line icons)
+        self.assertIn('gd-type-pill gd-type-kudos">${gdIcon("star", "w-3.5 h-3.5 text-amber-800")}<span>Kudos</span>', js)
+        self.assertIn('gd-type-pill gd-type-post">${gdIcon("pen", "w-3.5 h-3.5 text-stone-700")}<span>Post</span>', js)
+        self.assertIn('gd-type-pill gd-type-event">${gdIcon("calendar", "w-3.5 h-3.5 text-teal-800")}<span>Event</span>', js)
 
         # (c) Interactive clickable URL/file preview in Step 2 of 2 confirmation popup
         self.assertIn("confirm-post-attachments", js)
@@ -9175,6 +9175,21 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         closing_end = html.find("</section>", closing_start)
         self.assertIn("Join Today", html[closing_start:closing_end])
         self.assertNotIn("Join free", html[closing_start:closing_end])
+
+        # 10. Clear visual distinction between Kudos, Events, and Posts + 1-click quick type tabs
+        for cls in (".gd-type-pill", ".gd-type-kudos", ".gd-type-event", ".gd-type-post", ".gd-quick-type-tab"):
+            self.assertIn(cls, css)
+        self.assertIn("border-left: 3px solid #b45309;", css)
+        self.assertIn("border-left: 3px solid #0f766e;", css)
+        self.assertIn("border-left: 3px solid #d6d1c7;", css)
+        self.assertIn('id="landing-quick-type-tabs"', html)
+        self.assertIn('id="feed-quick-type-tabs"', html)
+        self.assertIn("window.selectQuickFeedType = selectQuickFeedType", js)
+        self.assertIn("window.syncQuickTypeTabs = syncQuickTypeTabs", js)
+        self.assertIn("bg-teal-700 text-white text-[10px] font-bold tracking-wider uppercase py-1 leading-none", js)
+        self.assertIn('<span class="gd-type-pill gd-type-kudos">', js)
+        self.assertIn('<span class="gd-type-pill gd-type-event">', js)
+        self.assertIn('<span class="gd-type-pill gd-type-post">', js)
 
 
 
