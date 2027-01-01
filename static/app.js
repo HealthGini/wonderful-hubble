@@ -245,7 +245,8 @@ const GD_ICON_PATHS = {
   heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
   laptop: '<rect width="18" height="12" x="3" y="4" rx="2"/><line x1="2" x2="22" y1="20" y2="20"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
-  mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>'
+  mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/>'
 };
 
 function gdIcon(name, cls = "w-4 h-4") {
@@ -253,6 +254,78 @@ function gdIcon(name, cls = "w-4 h-4") {
   return `<svg class="gd-icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 }
 window.gdIcon = gdIcon;
+
+/* Warm-paper editorial monogram avatars when a member hasn't uploaded a real photo yet */
+function computeAvatarInitials(name) {
+  const raw = String(name || "").trim().replace(/^@/, "");
+  if (!raw) return "M";
+  const parts = raw.split(/[\s._-]+/).filter(Boolean);
+  const meaningful = parts.filter(p => !/^(dr|mr|mrs|ms|prof)$/i.test(p));
+  const useParts = meaningful.length > 0 ? meaningful : parts;
+  if (useParts.length >= 2) {
+    return (useParts[0][0] + useParts[1][0]).toUpperCase();
+  }
+  return useParts[0].slice(0, 2).toUpperCase();
+}
+window.computeAvatarInitials = computeAvatarInitials;
+
+function isDefaultSilhouetteAvatar(url) {
+  const s = String(url || "").trim();
+  if (!s) return true;
+  return /^\/?assets\/avatars\/avatar-\d+\.svg$/i.test(s);
+}
+window.isDefaultSilhouetteAvatar = isDefaultSilhouetteAvatar;
+
+function renderMemberAvatar(avatarUrl, name, sizeClass = "w-10 h-10 text-sm") {
+  const displayName = String(name || "Member").trim() || "Member";
+  const safeName = escapeHtml(displayName);
+  const tones = [
+    "bg-[#edf5f3] text-teal-900 border border-teal-800/20",
+    "bg-[#f7efe2] text-amber-950 border border-amber-800/20",
+    "bg-[#efece5] text-stone-900 border border-stone-400/35",
+    "bg-[#e8f0ed] text-[#114842] border border-teal-900/20"
+  ];
+  let hash = 0;
+  for (let i = 0; i < displayName.length; i++) {
+    hash = ((hash << 5) - hash + displayName.charCodeAt(i)) | 0;
+  }
+  const toneClass = tones[Math.abs(hash) % tones.length];
+  const initials = escapeHtml(computeAvatarInitials(displayName));
+
+  if (isDefaultSilhouetteAvatar(avatarUrl)) {
+    return `<span role="img" aria-label="${safeName}" class="gd-avatar-initials ${sizeClass} ${toneClass}">${initials}</span>`;
+  }
+  const safeUrl = escapeHtml(sanitizeSafeHttpUrl(avatarUrl, ""));
+  if (!safeUrl) {
+    return `<span role="img" aria-label="${safeName}" class="gd-avatar-initials ${sizeClass} ${toneClass}">${initials}</span>`;
+  }
+  return `<img src="${safeUrl}" alt="${safeName}" class="${sizeClass} rounded-full object-cover border border-stone-200 shrink-0">`;
+}
+window.renderMemberAvatar = renderMemberAvatar;
+
+function toggleReactionPicker(itemId, event) {
+  if (event) event.stopPropagation();
+  const numId = Number(itemId);
+  const picker = document.getElementById(`reaction-picker-${numId}`);
+  const trigger = document.getElementById(`btn-react-picker-${numId}`);
+  if (!picker) return;
+  const willOpen = picker.classList.contains("hidden");
+  document.querySelectorAll(".gd-reaction-picker").forEach(el => {
+    if (el !== picker) el.classList.add("hidden");
+  });
+  document.querySelectorAll(".gd-reaction-trigger").forEach(btn => {
+    if (btn !== trigger) btn.setAttribute("aria-expanded", "false");
+  });
+  picker.classList.toggle("hidden", !willOpen);
+  if (trigger) trigger.setAttribute("aria-expanded", willOpen ? "true" : "false");
+}
+window.toggleReactionPicker = toggleReactionPicker;
+
+document.addEventListener("click", (e) => {
+  if (e.target && e.target.closest && e.target.closest(".gd-reaction-wrap")) return;
+  document.querySelectorAll(".gd-reaction-picker").forEach(el => el.classList.add("hidden"));
+  document.querySelectorAll(".gd-reaction-trigger").forEach(btn => btn.setAttribute("aria-expanded", "false"));
+});
 
 function renderEditorialEmptyState(title, subtitle, ctaHtml = "") {
   return `
@@ -2532,21 +2605,44 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
     </div>
   ` : "";
 
-  // Reactions bar (emoji kept intentionally for reactions only)
+  // Reactions bar: show only active counts by default + a quiet "+ React" popover for all 6 emojis
   const emojis = ["👍", "❤️", "👏", "🌟", "🤗", "🎉"];
-  const reactionsHtml = emojis.map(em => {
+  const activeReactionsHtml = emojis.filter(em => {
+    const cnt = (item.reactions || {})[em] || 0;
+    const isActive = (item.user_reactions || []).includes(em);
+    return cnt > 0 || isActive;
+  }).map(em => {
     const cnt = (item.reactions || {})[em] || 0;
     const isActive = (item.user_reactions || []).includes(em);
     const btnStyle = isActive
       ? "bg-teal-700 text-white font-semibold border border-teal-700"
-      : "bg-stone-100/80 hover:bg-stone-200/80 text-stone-700 font-medium border border-transparent";
+      : "bg-[#f4f1ea] hover:bg-stone-200/80 text-stone-800 font-medium border border-stone-200";
     return `
-      <button type="button" onclick="toggleReaction(${item.id}, '${em}')" class="sh-action-btn px-2.5 py-1 rounded-full text-sm transition inline-flex items-center space-x-1 ${btnStyle}" title="React with ${em}">
+      <button type="button" onclick="toggleReaction(${item.id}, '${em}')" class="sh-action-btn px-2.5 py-0.5 rounded-full text-xs transition inline-flex items-center space-x-1 ${btnStyle}" title="React with ${em}">
         <span>${em}</span>
-        ${cnt > 0 ? `<span class="text-xs">${cnt}</span>` : ""}
+        ${cnt > 0 ? `<span>${cnt}</span>` : ""}
       </button>
     `;
   }).join("");
+
+  const pickerButtonsHtml = emojis.map(em => {
+    const isActive = (item.user_reactions || []).includes(em);
+    const style = isActive ? "bg-teal-700 text-white" : "hover:bg-stone-100 text-stone-800";
+    return `<button type="button" onclick="toggleReaction(${item.id}, '${em}')" class="sh-action-btn px-2 py-1 rounded-full text-base transition ${style}" title="React with ${em}" aria-label="React with ${em}">${em}</button>`;
+  }).join("");
+
+  const reactionsHtml = `
+    ${activeReactionsHtml}
+    <div class="gd-reaction-wrap relative inline-flex items-center">
+      <button type="button" id="btn-react-picker-${item.id}" onclick="toggleReactionPicker(${item.id}, event)" aria-expanded="false" aria-controls="reaction-picker-${item.id}" class="gd-reaction-trigger sh-action-btn px-2.5 py-1 rounded-full text-xs font-medium text-stone-600 hover:text-stone-900 bg-white hover:bg-stone-100 border border-stone-300/90 transition inline-flex items-center gap-1" title="Add a reaction">
+        ${gdIcon("smile", "w-3.5 h-3.5 text-stone-500")}
+        <span>React</span>
+      </button>
+      <div id="reaction-picker-${item.id}" class="gd-reaction-picker hidden absolute left-0 bottom-full mb-1.5 z-30 bg-white border border-stone-200 rounded-full shadow-lg px-2 py-1 flex items-center gap-0.5">
+        ${pickerButtonsHtml}
+      </div>
+    </div>
+  `;
 
   const isItemOwner = Boolean(currentUser && (
     Number(currentUser.id) === Number(item.author_id) ||
@@ -2569,7 +2665,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
     const canReportComment = currentUser && currentUser.id !== c.user_id;
     return `
     <div class="py-3 first:pt-1 flex items-start space-x-3 text-sm sm:text-[15px]">
-      <img src="${escapeHtml(c.author_avatar)}" alt="${escapeHtml(c.author_name)}" class="w-8 h-8 rounded-full object-cover border border-stone-200 shrink-0 mt-0.5">
+      ${renderMemberAvatar(c.author_avatar, c.author_name, "w-8 h-8 text-xs mt-0.5")}
       <div class="flex-1 overflow-hidden">
         <div class="flex justify-between items-baseline gap-2">
           <a href="/#/user/${encodeURIComponent(c.author_name || '')}" class="font-semibold text-stone-900 hover:text-teal-800 hover:underline truncate">${escapeHtml(c.author_name)}</a>
@@ -2705,7 +2801,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
         <div class="flex items-center space-x-3">
           ${isKudos ? `
             <a href="/#/user/${item.recipient_id}" class="shrink-0">
-              <img src="${escapeHtml(item.recipient_avatar || item.author_avatar)}" alt="${recipientName}" class="w-10 h-10 rounded-full object-cover border border-stone-200">
+              ${renderMemberAvatar(item.recipient_avatar || item.author_avatar, item.recipient_name || "Member", "w-10 h-10 text-sm")}
             </a>
             <div>
               ${isSinglePage ? `<h1 class="text-lg sm:text-xl font-semibold text-stone-900 flex items-center flex-wrap gap-1.5">` : `<div class="text-[15px] sm:text-base font-semibold text-stone-900 flex items-center flex-wrap gap-1">`}
@@ -2722,7 +2818,7 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
             </div>
           ` : `
             <a href="/#/user/${item.author_id}" class="shrink-0">
-              <img src="${escapeHtml(item.author_avatar)}" alt="${authorName}" class="w-10 h-10 rounded-full object-cover border border-stone-200">
+              ${renderMemberAvatar(item.author_avatar, item.author_name || "Anonymous", "w-10 h-10 text-sm")}
             </a>
             <div>
               <div class="text-[15px] sm:text-base font-semibold text-stone-900 flex items-center flex-wrap gap-1.5">
@@ -2764,10 +2860,10 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
           <div class="space-y-1.5">
             <div id="post-body-content-${item.id}" data-collapsible-body="${isLongBody ? '1' : '0'}" class="post-rich-content ${isLongBody && !isPostTextExpanded ? 'post-content-collapsed ' : ''}text-stone-700 text-[15px] sm:text-base font-normal leading-relaxed break-words">${renderFormattedPostContent(escapeHtml(item.content))}</div>
             ${hasPostMeta && !forceFullPostContent ? `
-              <div id="post-meta-compact-${item.id}" class="${isPostTextExpanded ? 'hidden ' : ''}flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-stone-500 pt-0.5">
-                ${item.target_geography ? `<span class="inline-flex items-center gap-1 truncate max-w-xs">${gdIcon("pin", "w-3.5 h-3.5 text-stone-400")}${escapeHtml(item.target_geography)}</span>` : ""}
-                ${item.target_audience ? `<span class="inline-flex items-center gap-1 truncate max-w-xs">${gdIcon("users", "w-3.5 h-3.5 text-stone-400")}${escapeHtml(item.target_audience)}</span>` : ""}
-                ${item.contact_info ? `<span class="inline-flex items-center gap-1 text-teal-800 font-medium">${gdIcon("contact", "w-3.5 h-3.5 text-teal-700")}Contact included</span>` : ""}
+              <div id="post-meta-compact-${item.id}" class="${isPostTextExpanded ? 'hidden ' : ''}flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs font-medium text-stone-600 pt-0.5">
+                ${item.target_geography ? `<span class="inline-flex items-center gap-1">${gdIcon("pin", "w-3.5 h-3.5 text-stone-500")}<span>${escapeHtml(item.target_geography)}</span></span>` : ""}
+                ${item.target_audience ? `<span class="inline-flex items-center gap-1">${gdIcon("users", "w-3.5 h-3.5 text-stone-500")}<span>${escapeHtml(item.target_audience)}</span></span>` : ""}
+                ${item.contact_info ? `<span class="inline-flex items-center gap-1 text-teal-800 font-medium">${gdIcon("contact", "w-3.5 h-3.5 text-teal-700")}<span>Contact included</span></span>` : ""}
               </div>
             ` : ""}
             ${shouldTruncatePost ? `
@@ -2815,10 +2911,9 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
         })()}
       </div>
 
-      <!-- Emoji Reactions Bar -->
+      <!-- Calm Reactions & Actions Bar -->
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-stone-100">
         <div class="flex flex-wrap items-center gap-1.5">
-          <span class="text-xs font-medium text-stone-500 pr-1">React</span>
           ${reactionsHtml}
         </div>
         <div class="flex items-center gap-1.5 flex-wrap">
@@ -2977,9 +3072,11 @@ async function loadLandingPreview(isLoadMore = false) {
 
     if (!isLoadMore) {
       if (feed.length === 0) {
-        container.innerHTML = `<p class="text-stone-500 font-bold text-center col-span-2 py-8">No community posts or kudos yet.</p>`;
+        container.className = "";
+        container.innerHTML = renderEditorialEmptyState("No community posts or kudos match yet", "Try clearing a filter or check back soon.");
         if (loadMoreContainer) loadMoreContainer.innerHTML = "";
       } else {
+        container.className = "gd-bulletin-stream";
         container.innerHTML = feed.map(item => { try { return renderFeedCard(item, false, searchContext); } catch(err) { console.error("Failed to render preview card:", err, item); return ""; } }).join("");
         renderLandingLoadMoreControls();
       }
@@ -7753,7 +7850,7 @@ function formatAttachmentLabel(url, idx, totalCount, fallbackName) {
   }
   const prefix = count > 1 ? `#${num}: ` : "";
 
-  if (!url) return `📎 ${prefix}Attached Link or File ↗`;
+  if (!url) return `${prefix}Attached Link or File ↗`;
 
   let rawUrl = url;
   let explicitName = (fallbackName && typeof fallbackName === "string") ? fallbackName.trim() : "";
@@ -7817,7 +7914,7 @@ function formatAttachmentLabel(url, idx, totalCount, fallbackName) {
     if (displayed.length > 26) {
       displayed = displayed.slice(0, 23) + "...";
     }
-    return `${icon} ${prefix}${escapeHtml(displayed)} ↗`;
+    return `${prefix}${escapeHtml(displayed)} ↗`;
   }
 
   // HTTP/HTTPS or relative URL or domain string
@@ -7858,7 +7955,7 @@ function formatAttachmentLabel(url, idx, totalCount, fallbackName) {
     icon = "📎";
   }
 
-  return `${icon} ${prefix}${escapeHtml(extracted)} ↗`;
+  return `${prefix}${escapeHtml(extracted)} ↗`;
 }
 window.formatAttachmentLabel = formatAttachmentLabel;
 
@@ -10036,7 +10133,7 @@ function renderVolunteersGrid(list) {
           <div class="flex items-start justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
               <a href="/#/user/${Number(v.user_id)}" class="shrink-0">
-                <img src="${safeAvatar}" alt="${escapeHtml(v.username)}" class="w-11 h-11 rounded-full object-cover border border-stone-200">
+                ${renderMemberAvatar(v.avatar_url, v.username, "w-11 h-11 text-sm")}
               </a>
               <div class="min-w-0">
                 <a href="/#/user/${Number(v.user_id)}" class="font-semibold text-base text-stone-900 hover:text-teal-800 transition block truncate">${escapeHtml(v.username)}</a>

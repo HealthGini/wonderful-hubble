@@ -3384,7 +3384,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("post-meta-compact-", js)
         self.assertIn("renderFeedCard(data.item, false, { forceExpandContent: true, isSinglePage: true })", js)
         self.assertIn(".post-content-collapsed", css)
-        self.assertIn("max-height: 4.85rem;", css)
+        self.assertIn("-webkit-line-clamp: 3;", css)
         self.assertIn("button.post-expand-btn", css)
 
     def test_conversational_chat_search_interface_and_api(self):
@@ -7057,7 +7057,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("button.inline-link-btn", css)
         self.assertIn('id="sup-email" required placeholder="alex@example.com"', html)
         self.assertNotIn('placeholder="alex@gooddeeds.space"', html)
-        self.assertIn('id="landing-public-feed-preview" class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start"', html)
+        self.assertIn('id="landing-public-feed-preview" class="gd-bulletin-stream"', html)
 
     def test_service_hours_logging_verification_export_and_counselor_link(self):
         """
@@ -7739,7 +7739,7 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertEqual(body_prof["user"]["avatar_url"], "/assets/avatars/avatar-3.svg")
 
         # 3. Scannable 3-line feed card layout & Read more controls
-        self.assertIn("max-height: 4.85rem;", css)
+        self.assertIn("-webkit-line-clamp: 3;", css)
         self.assertIn("const LONG_POST_CHAR_THRESHOLD = 185;", js)
         self.assertIn("const LONG_POST_LINE_THRESHOLD = 3;", js)
         self.assertIn('id="post-meta-details-${item.id}"', js)
@@ -9147,6 +9147,22 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("--gd-ink: #141210;", css)
         self.assertIn("--gd-ink-muted: #3a3531;", css)
         self.assertIn("--gd-ink-subtle: #4f4943;", css)
+
+        # 8. Feed visual polish: clean line-clamp (no mid-line mask fade), non-truncated metadata,
+        #    single-column landing bulletin stream, mobile-clean hero, single-row footer links,
+        #    emoji-free attachment labels, calm + React picker, and editorial monogram avatars
+        self.assertIn("-webkit-line-clamp: 3;", css)
+        self.assertNotIn("mask-image: linear-gradient", css)
+        self.assertNotIn("truncate max-w-xs", js)
+        self.assertNotIn("${icon} ${prefix}", js)
+        self.assertIn('id="landing-public-feed-preview" class="gd-bulletin-stream"', html)
+        self.assertIn('id="landing-hero-ripple-panel" class="hidden lg:block', html)
+        self.assertIn('aria-label="Footer Navigation"', html)
+        self.assertIn("whitespace-nowrap", html[html.find('id="site-editorial-footer"'):html.find("</footer>")])
+        self.assertIn("window.toggleReactionPicker = toggleReactionPicker", js)
+        self.assertIn("gd-reaction-picker", js)
+        self.assertIn("window.renderMemberAvatar = renderMemberAvatar", js)
+        self.assertIn("window.computeAvatarInitials = computeAvatarInitials", js)
 
 
 
