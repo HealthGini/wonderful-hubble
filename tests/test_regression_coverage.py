@@ -9124,7 +9124,16 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('id="landing-filters-collapsible" data-open="false"', html)
         self.assertIn('id="feed-filters-collapsible" data-open="false"', html)
 
-        # 6. Founder note, custom SVG 404, warm empty-state helper, and plain local footer
+        # 6. Founder note, How it works 1/2/3, Spaces strip, closing band, trust microcopy, custom SVG 404, warm empty-state helper, and plain local footer
+        self.assertIn('id="landing-signup-trust-note"', html)
+        self.assertIn("Just an email and a password. We never share your address.", html)
+        self.assertIn('id="landing-how-it-works"', html)
+        self.assertIn("Join with an email", html)
+        self.assertIn("Talk in private", html)
+        self.assertIn('id="landing-spaces-strip"', html)
+        self.assertIn('id="landing-spaces-strip-links"', html)
+        self.assertIn('id="landing-closing-cta"', html)
+        self.assertIn("Someone nearby could use your help. Or has just helped you.", html)
         self.assertIn('id="landing-founder-note"', html)
         self.assertIn("Why I built GoodDeeds.space", html)
         self.assertIn("Rohit Gupta", html)
@@ -9134,6 +9143,10 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn('id="site-editorial-footer"', html)
         self.assertIn("Bellevue, WA", html)
         self.assertIn("support@gooddeeds.space", html)
+        # 7. High-contrast darker ink tokens for effortless readability on warm paper
+        self.assertIn("--gd-ink: #141210;", css)
+        self.assertIn("--gd-ink-muted: #3a3531;", css)
+        self.assertIn("--gd-ink-subtle: #4f4943;", css)
 
 
 

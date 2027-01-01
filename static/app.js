@@ -1568,11 +1568,27 @@ function updateAuthUI(user) {
   const mobileMenuActions = document.getElementById("mobile-menu-auth-actions");
   if (!guestBox || !userBox) return;
 
-  // Hide the guest-oriented "Join Today" hero CTA once signed in
+  // Hide the guest-oriented "Join Today" hero CTA, trust note, and closing Join CTA once signed in
   const landingSignupCta = document.getElementById("landing-signup-link");
   if (landingSignupCta) {
     landingSignupCta.hidden = Boolean(user);
     landingSignupCta.classList.toggle("hidden", Boolean(user));
+  }
+  const landingTrustNote = document.getElementById("landing-signup-trust-note");
+  if (landingTrustNote) {
+    landingTrustNote.hidden = Boolean(user);
+    landingTrustNote.classList.toggle("hidden", Boolean(user));
+  }
+  const closingSignupBtn = document.getElementById("landing-closing-signup-btn");
+  const closingMemberBtn = document.getElementById("landing-closing-member-btn");
+  if (closingSignupBtn) {
+    closingSignupBtn.hidden = Boolean(user);
+    closingSignupBtn.classList.toggle("hidden", Boolean(user));
+  }
+  if (closingMemberBtn) {
+    closingMemberBtn.hidden = !user;
+    closingMemberBtn.classList.toggle("hidden", !user);
+    closingMemberBtn.classList.toggle("inline-flex", Boolean(user));
   }
 
   const modLink = document.getElementById("nav-moderation-link");
@@ -3509,6 +3525,12 @@ async function populateGroupFilterDropdown() {
     const data = await apiFetch("/groups");
     const groups = data.groups || [];
     allGroupsCache = groups;
+    const landingSpacesStrip = document.getElementById("landing-spaces-strip-links");
+    if (landingSpacesStrip && groups.length > 0) {
+      landingSpacesStrip.innerHTML = groups.slice(0, 6).map(g =>
+        `<a href="/#/group/${Number(g.id)}" class="hover:text-teal-800 hover:underline transition font-medium">${escapeHtml(formatSpaceLinkLabel(g.name))}</a>`
+      ).join("");
+    }
     if (landingSel) {
       let landingHtml = `<option value="">All Spaces</option>` +
         groups.map(g => `<option value="${g.id}">👥 ${g.name}</option>`).join("");

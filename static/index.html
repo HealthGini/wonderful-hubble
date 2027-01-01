@@ -31,7 +31,7 @@
   <link rel="stylesheet" href="/tailwind.css">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body class="bg-[#faf8f4] text-stone-800 antialiased min-h-screen flex flex-col font-sans selection:bg-teal-700 selection:text-white">
+<body class="bg-[#faf8f4] text-stone-900 min-h-screen flex flex-col font-sans selection:bg-teal-700 selection:text-white">
 
   <!-- A11Y Skip to Main Content -->
   <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 bg-teal-800 text-white font-semibold p-4 rounded-xl z-50 shadow-lg">
@@ -298,14 +298,17 @@
           <p class="text-sm sm:text-base text-stone-600 font-normal leading-relaxed">
             GoodDeeds.space is a welcoming, ad-free place to celebrate everyday positivity with Kudos, build genuine human connections, discover trusted resources, and connect with volunteers ready to help.
           </p>
-          <div class="flex flex-wrap gap-2.5 pt-1">
-            <a id="landing-signup-link" href="/signup" onclick="openSignupPage(); return false;" class="landing-hero-cta px-6 py-2.5 rounded-full font-semibold text-sm bg-teal-700 hover:bg-teal-800 text-white transition inline-flex items-center justify-center">
-              Join Today
-            </a>
-            <a id="landing-volunteers-cta" href="/#/volunteers" class="landing-hero-cta px-5 py-2.5 rounded-full font-semibold text-sm bg-white hover:bg-stone-50 text-stone-800 border border-stone-300 transition inline-flex items-center justify-center gap-1.5">
-              <svg class="gd-icon w-4 h-4 text-teal-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
-              <span>Find or Become a Volunteer</span>
-            </a>
+          <div class="space-y-2 pt-1">
+            <div class="flex flex-wrap gap-2.5">
+              <a id="landing-signup-link" href="/signup" onclick="openSignupPage(); return false;" class="landing-hero-cta px-6 py-2.5 rounded-full font-semibold text-sm bg-teal-700 hover:bg-teal-800 text-white transition inline-flex items-center justify-center">
+                Join Today
+              </a>
+              <a id="landing-volunteers-cta" href="/#/volunteers" class="landing-hero-cta px-5 py-2.5 rounded-full font-semibold text-sm bg-white hover:bg-stone-50 text-stone-800 border border-stone-300 transition inline-flex items-center justify-center gap-1.5">
+                <svg class="gd-icon w-4 h-4 text-teal-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+                <span>Find or Become a Volunteer</span>
+              </a>
+            </div>
+            <p id="landing-signup-trust-note" class="text-xs text-stone-500 font-normal">Just an email and a password. We never share your address.</p>
           </div>
         </div>
 
@@ -517,22 +520,67 @@
         </div>
       </div>
 
+      <!-- Editorial 1 / 2 / 3 How It Works Strip -->
+      <section id="landing-how-it-works" aria-labelledby="how-it-works-heading" class="border-t border-stone-900/75 pt-7 pb-2 space-y-5">
+        <h2 id="how-it-works-heading" class="text-2xl font-semibold text-stone-900">How it works</h2>
+        <ol class="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8 list-none p-0 m-0">
+          <li class="space-y-1.5">
+            <div class="font-heading text-3xl font-semibold text-teal-800 leading-none" aria-hidden="true">1</div>
+            <h3 class="text-base font-semibold text-stone-900 font-sans pt-1">Join with an email</h3>
+            <p class="text-sm text-stone-600 leading-relaxed">No long forms to fill in. Add a display name, photo, or bio later if you want to.</p>
+          </li>
+          <li class="space-y-1.5">
+            <div class="font-heading text-3xl font-semibold text-teal-800 leading-none" aria-hidden="true">2</div>
+            <h3 class="text-base font-semibold text-stone-900 font-sans pt-1">Thank someone, or share locally</h3>
+            <p class="text-sm text-stone-600 leading-relaxed">Post public Kudos where neighbors can see it, share local events and resources, or look through volunteers.</p>
+          </li>
+          <li class="space-y-1.5">
+            <div class="font-heading text-3xl font-semibold text-teal-800 leading-none" aria-hidden="true">3</div>
+            <h3 class="text-base font-semibold text-stone-900 font-sans pt-1">Talk in private</h3>
+            <p class="text-sm text-stone-600 leading-relaxed">Message people inside GoodDeeds. Your email and phone are never shown, and you can block or report anyone.</p>
+          </li>
+        </ol>
+      </section>
+
       <!-- Founder Note: Why I built this -->
-      <section id="landing-founder-note" aria-labelledby="founder-note-heading" class="bg-[#f4f1ea] border border-stone-200/90 rounded-2xl p-6 sm:p-8 mt-4">
-        <div class="max-w-3xl mx-auto flex flex-col sm:flex-row items-start gap-5">
-          <div class="w-12 h-12 rounded-full bg-white border border-teal-700/35 text-teal-900 font-heading text-lg font-semibold flex items-center justify-center shrink-0 select-none" aria-hidden="true">RG</div>
+      <section id="landing-founder-note" aria-labelledby="founder-note-heading" class="border-t border-stone-900/75 pt-8 pb-2">
+        <div class="max-w-3xl flex flex-col sm:flex-row items-start gap-6">
+          <div class="w-16 h-16 rounded-full bg-[#f0ece3] border border-stone-300 text-teal-900 font-heading text-2xl font-semibold flex items-center justify-center shrink-0 select-none" aria-hidden="true">RG</div>
           <div class="space-y-2.5">
-            <div class="space-y-0.5">
-              <h2 id="founder-note-heading" class="text-xl sm:text-2xl font-semibold text-stone-900">Why I built GoodDeeds.space</h2>
-              <p class="text-xs font-medium text-stone-600">Rohit Gupta · Bellevue, WA</p>
-            </div>
+            <h2 id="founder-note-heading" class="text-2xl font-semibold text-stone-900">Why I built GoodDeeds.space</h2>
             <p class="text-sm sm:text-[15px] text-stone-700 leading-relaxed">
               Most neighborhood corners of the internet end up crowded with ads, outrage, or algorithms competing for attention. I started GoodDeeds.space because I wanted a calmer local bulletin board — a place where thanking a neighbor, sharing a trusted mental-health workshop or food pantry, or offering an hour of tutoring feels straightforward and human.
             </p>
             <p class="text-sm text-stone-600 leading-relaxed">
-              It is free, ad-free, and built slowly with local community groups across Bellevue, Redmond, Kirkland, and beyond. If something feels confusing or you want to partner with your organization, <button type="button" onclick="openModal('modal-support')" class="inline-link-btn text-teal-800 hover:text-teal-900 font-semibold underline underline-offset-2">write to me directly</button>.
+              Rohit Gupta · Bellevue, WA — free, ad-free, and built with local community groups across the Eastside and beyond. <button type="button" onclick="openModal('modal-support')" class="inline-link-btn text-teal-800 hover:text-teal-900 font-semibold underline underline-offset-2">Write to me directly</button>.
             </p>
           </div>
+        </div>
+      </section>
+
+      <!-- Editorial Spaces Directory Strip -->
+      <section id="landing-spaces-strip" aria-labelledby="landing-spaces-heading" class="border-t border-stone-900/75 pt-6 pb-2 flex flex-col sm:flex-row sm:items-baseline justify-between gap-4">
+        <div class="flex flex-col sm:flex-row sm:items-baseline gap-3 sm:gap-6 min-w-0">
+          <h2 id="landing-spaces-heading" class="text-xl font-semibold text-stone-900 shrink-0">Spaces</h2>
+          <div id="landing-spaces-strip-links" class="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-stone-700">
+            <a href="/#/groups" class="hover:text-teal-800 hover:underline transition">Explore all community Spaces</a>
+          </div>
+        </div>
+        <a href="/#/groups" class="text-sm font-semibold text-teal-800 hover:text-teal-900 hover:underline shrink-0">Browse all →</a>
+      </section>
+
+      <!-- Deep Forest Teal Editorial Closing CTA Band -->
+      <section id="landing-closing-cta" aria-labelledby="landing-closing-heading" class="bg-[#0f3d39] text-[#faf8f4] antialiased rounded-2xl px-6 py-9 sm:px-10 sm:py-11 mt-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+        <h2 id="landing-closing-heading" class="text-2xl sm:text-3xl font-semibold tracking-tight leading-snug max-w-xl text-[#faf8f4]">
+          Someone nearby could use your help. Or has just helped you.
+        </h2>
+        <div class="flex flex-wrap items-center gap-3 shrink-0">
+          <a id="landing-closing-signup-btn" href="/signup" onclick="openSignupPage(); return false;" class="px-6 py-3 rounded-full font-semibold text-sm bg-teal-600 hover:bg-teal-500 text-white transition inline-flex items-center justify-center touch-target">
+            Join free
+          </a>
+          <a id="landing-closing-member-btn" href="/#/feed" hidden class="hidden px-6 py-3 rounded-full font-semibold text-sm bg-teal-600 hover:bg-teal-500 text-white transition items-center justify-center touch-target">
+            Open Community Feed →
+          </a>
         </div>
       </section>
     </section>
