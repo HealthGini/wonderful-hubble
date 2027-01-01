@@ -9163,8 +9163,13 @@ class TestRegressionCoverage(GoodDeedsTestCase):
         self.assertIn("gd-reaction-picker", js)
         self.assertIn("window.renderMemberAvatar = renderMemberAvatar", js)
         self.assertIn("window.computeAvatarInitials = computeAvatarInitials", js)
-        # 9. Compact 2-line Kudos rows for feed rhythm, tight footer spacing, and unified 'Join Today' CTA
+        # 9. Distinct editorial feed shapes (compact Kudos, calendar-block Events, title-first Posts),
+        #    monochrome heart reaction summary + picker, tight footer spacing, and unified 'Join Today' CTA
         self.assertIn("kudos-compact-row", js)
+        self.assertIn("event-feed-row", js)
+        self.assertIn("post-feed-row", js)
+        self.assertIn("window.parseEditorialEventDate = parseEditorialEventDate", js)
+        self.assertIn("totalReactions > 0 ? totalReactions", js)
         self.assertIn('id="site-editorial-footer" class="bg-[#f2efe9] text-stone-700 py-10 border-t border-stone-200 mt-6"', html)
         closing_start = html.find('id="landing-closing-cta"')
         closing_end = html.find("</section>", closing_start)

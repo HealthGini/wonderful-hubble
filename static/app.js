@@ -303,6 +303,26 @@ function renderMemberAvatar(avatarUrl, name, sizeClass = "w-10 h-10 text-sm") {
 }
 window.renderMemberAvatar = renderMemberAvatar;
 
+function parseEditorialEventDate(rawDate) {
+  const s = String(rawDate || "").trim();
+  if (!s) return null;
+  const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  if (isoMatch) {
+    const mIdx = Number(isoMatch[2]) - 1;
+    const day = Number(isoMatch[3]);
+    if (mIdx >= 0 && mIdx < 12 && day >= 1 && day <= 31) {
+      return { month: months[mIdx], day: String(day), year: isoMatch[1] };
+    }
+  }
+  const dt = new Date(s);
+  if (!isNaN(dt.getTime())) {
+    return { month: months[dt.getMonth()], day: String(dt.getDate()), year: String(dt.getFullYear()) };
+  }
+  return null;
+}
+window.parseEditorialEventDate = parseEditorialEventDate;
+
 function toggleReactionPicker(itemId, event) {
   if (event) event.stopPropagation();
   const numId = Number(itemId);
@@ -2605,40 +2625,33 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
     </div>
   ` : "";
 
-  // Reactions bar: show only active counts by default + a quiet "+ React" popover for all 6 emojis
+  // Reactions bar (Option B): clean monochrome ♡ summary count on the feed row + full 6-emoji breakdown popover on click
   const emojis = ["👍", "❤️", "👏", "🌟", "🤗", "🎉"];
-  const activeReactionsHtml = emojis.filter(em => {
-    const cnt = (item.reactions || {})[em] || 0;
-    const isActive = (item.user_reactions || []).includes(em);
-    return cnt > 0 || isActive;
-  }).map(em => {
-    const cnt = (item.reactions || {})[em] || 0;
-    const isActive = (item.user_reactions || []).includes(em);
-    const btnStyle = isActive
-      ? "bg-teal-700 text-white font-semibold border border-teal-700"
-      : "bg-[#f4f1ea] hover:bg-stone-200/80 text-stone-800 font-medium border border-stone-200";
-    return `
-      <button type="button" onclick="toggleReaction(${item.id}, '${em}')" class="sh-action-btn px-2.5 py-0.5 rounded-full text-xs transition inline-flex items-center space-x-1 ${btnStyle}" title="React with ${em}">
-        <span>${em}</span>
-        ${cnt > 0 ? `<span>${cnt}</span>` : ""}
-      </button>
-    `;
-  }).join("");
+  const totalReactions = emojis.reduce((sum, em) => sum + Number((item.reactions || {})[em] || 0), 0);
+  const hasUserReacted = (item.user_reactions || []).length > 0;
+  const triggerBtnClass = hasUserReacted
+    ? "bg-[#f0f8f6] text-teal-900 border-teal-700/40 font-semibold"
+    : "bg-white hover:bg-stone-100 text-stone-700 border-stone-300/90 font-medium";
+  const heartSvg = hasUserReacted
+    ? `<svg class="gd-icon w-3.5 h-3.5 text-teal-700" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`
+    : gdIcon("heart", "w-3.5 h-3.5 text-stone-500");
 
   const pickerButtonsHtml = emojis.map(em => {
+    const cnt = Number((item.reactions || {})[em] || 0);
     const isActive = (item.user_reactions || []).includes(em);
-    const style = isActive ? "bg-teal-700 text-white" : "hover:bg-stone-100 text-stone-800";
-    return `<button type="button" onclick="toggleReaction(${item.id}, '${em}')" class="sh-action-btn px-2 py-1 rounded-full text-base transition ${style}" title="React with ${em}" aria-label="React with ${em}">${em}</button>`;
+    const style = isActive
+      ? "bg-teal-700 text-white font-semibold"
+      : "hover:bg-stone-100 text-stone-800 font-medium";
+    return `<button type="button" onclick="toggleReaction(${item.id}, '${em}')" class="sh-action-btn px-2 py-1 rounded-full text-sm transition inline-flex items-center gap-1 ${style}" title="React with ${em}" aria-label="React with ${em}"><span>${em}</span>${cnt > 0 ? `<span class="text-xs">${cnt}</span>` : ""}</button>`;
   }).join("");
 
   const reactionsHtml = `
-    ${activeReactionsHtml}
     <div class="gd-reaction-wrap relative inline-flex items-center">
-      <button type="button" id="btn-react-picker-${item.id}" onclick="toggleReactionPicker(${item.id}, event)" aria-expanded="false" aria-controls="reaction-picker-${item.id}" class="gd-reaction-trigger sh-action-btn px-2.5 py-1 rounded-full text-xs font-medium text-stone-600 hover:text-stone-900 bg-white hover:bg-stone-100 border border-stone-300/90 transition inline-flex items-center gap-1" title="Add a reaction">
-        ${gdIcon("smile", "w-3.5 h-3.5 text-stone-500")}
-        <span>React</span>
+      <button type="button" id="btn-react-picker-${item.id}" onclick="toggleReactionPicker(${item.id}, event)" aria-expanded="false" aria-controls="reaction-picker-${item.id}" class="gd-reaction-trigger sh-action-btn px-2.5 py-0.5 rounded-full text-xs border transition inline-flex items-center gap-1.5 ${triggerBtnClass}" title="${totalReactions > 0 ? `${totalReactions} community reactions — click to react` : "React to this item"}">
+        ${heartSvg}
+        <span>${totalReactions > 0 ? totalReactions : "React"}</span>
       </button>
-      <div id="reaction-picker-${item.id}" class="gd-reaction-picker hidden absolute left-0 bottom-full mb-1.5 z-30 bg-white border border-stone-200 rounded-full shadow-lg px-2 py-1 flex items-center gap-0.5">
+      <div id="reaction-picker-${item.id}" class="gd-reaction-picker hidden absolute left-0 bottom-full mb-1.5 z-30 bg-white border border-stone-200 rounded-full shadow-lg px-2 py-1 flex items-center gap-0.5 whitespace-nowrap">
         ${pickerButtonsHtml}
       </div>
     </div>
@@ -2846,6 +2859,147 @@ function renderFeedCard(item, isProfileView = false, searchContext = null) {
             </div>
           </div>
         </div>
+      </article>
+    `;
+  }
+
+  // Decluttered editorial feed rows for Events (with left calendar block) & Posts (title-first, 4 clean layers)
+  if (!isKudos && !isSinglePage && !isCompactSearch) {
+    const isEventRow = itemSubtypes.includes("EVENT") || Boolean(item.event_date);
+    const parsedEvDate = isEventRow ? parseEditorialEventDate(item.event_date) : null;
+    const compactReplyLabel = isExpanded
+      ? (commentsCount > 0 ? "Hide replies" : "Hide reply")
+      : (commentsCount > 0 ? `${commentsCount} ${commentsCount === 1 ? "reply" : "replies"}` : "Reply");
+    const attachmentsRowHtml = urls.length > 0 ? `
+      <div class="pt-1 flex flex-wrap gap-2">
+        ${urls.map((u, idx) => {
+          const cacheKey = `attachment_${item.id}_${idx}`;
+          return `
+            <button type="button" onclick="window.openAttachment(window._attachmentCache['${cacheKey}'], 'attachment_${item.id}_${idx}')" class="sh-action-btn inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#f4f1ea] hover:bg-stone-200/70 text-stone-800 font-medium text-xs border border-stone-200 transition">
+              ${gdIcon("paperclip", "w-3.5 h-3.5 text-teal-700")}
+              <span>${formatAttachmentLabel(u, idx, urls.length)}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    ` : "";
+
+    const inlineSpacesMeta = allGroups.length > 0 ? `
+      <span class="text-stone-300 select-none" aria-hidden="true">·</span>
+      <span class="inline-flex flex-wrap items-center gap-x-1">
+        <span>in</span>
+        ${visibleGroups.map(renderSpaceAnchor).join('<span class="text-stone-300 select-none" aria-hidden="true">·</span>')}
+        ${hiddenGroups.length > 0 ? `<button type="button" onclick="this.classList.add('hidden'); const el=this.nextElementSibling; if(el) el.classList.remove('hidden');" class="card-topic-link text-xs font-semibold text-teal-800 hover:underline">+${hiddenGroups.length} more</button><span class="hidden inline-flex items-center gap-x-1">${hiddenGroups.map(renderSpaceAnchor).join('<span class="text-stone-300 select-none" aria-hidden="true">·</span>')}</span>` : ""}
+      </span>
+    ` : "";
+
+    const bodyAndMetaBlock = `
+      <div class="space-y-1.5">
+        <div id="post-body-content-${item.id}" data-collapsible-body="${isLongBody ? '1' : '0'}" class="post-rich-content ${isLongBody && !isPostTextExpanded ? 'post-content-collapsed ' : ''}text-stone-700 text-[15px] leading-relaxed break-words">${renderFormattedPostContent(escapeHtml(item.content))}</div>
+        ${shouldTruncatePost ? `
+          <button type="button" id="btn-toggle-post-text-${item.id}" onclick="togglePostFullText(${item.id})" aria-expanded="${isPostTextExpanded ? 'true' : 'false'}" class="post-expand-btn inline-flex items-center text-teal-800 hover:underline text-xs font-semibold cursor-pointer">
+            <span id="post-text-toggle-label-${item.id}">${isPostTextExpanded ? "Show less" : "Read more"}</span>
+          </button>
+        ` : ""}
+        ${hasPostMeta ? `
+          <div id="post-meta-compact-${item.id}" class="hidden"></div>
+          <div id="post-meta-details-${item.id}" class="${!isPostTextExpanded ? 'hidden ' : ''}mt-2 pt-2.5 border-t border-stone-100 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            ${item.target_audience ? `<div class="flex flex-col gap-0.5"><span class="font-medium text-stone-500 inline-flex items-center gap-1">${gdIcon("users", "w-3.5 h-3.5 text-stone-400")}<span>Audience</span></span><span class="font-medium text-stone-800 text-sm">${escapeHtml(item.target_audience)}</span></div>` : ""}
+            ${item.target_geography ? `<div class="flex flex-col gap-0.5"><span class="font-medium text-stone-500 inline-flex items-center gap-1">${gdIcon("pin", "w-3.5 h-3.5 text-stone-400")}<span>Area</span></span><span class="font-medium text-stone-800 text-sm">${escapeHtml(item.target_geography)}</span></div>` : ""}
+            ${item.contact_info ? `<div class="flex flex-col gap-0.5"><span class="font-medium text-stone-500 inline-flex items-center gap-1">${gdIcon("contact", "w-3.5 h-3.5 text-teal-700")}<span>Contact</span></span><span class="font-medium text-stone-900 text-sm break-words">${linkifyEscapedHtml(escapeHtml(item.contact_info))}</span></div>` : ""}
+          </div>
+        ` : ""}
+        ${attachmentsRowHtml}
+      </div>
+    `;
+
+    const unifiedBottomBar = `
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${reactionsHtml}
+          <button type="button" onclick="toggleCommentsStream(${item.id})" class="sh-action-btn px-2 py-0.5 rounded-full text-xs font-medium text-stone-600 hover:text-teal-800 hover:bg-stone-100 transition inline-flex items-center gap-1">
+            ${gdIcon("message", "w-3.5 h-3.5 text-stone-500")}
+            <span id="comments-toggle-icon-${item.id}">${compactReplyLabel}</span>
+          </button>
+          <button type="button" onclick="copyItemShareLink('${itemLink}')" class="sh-action-btn px-2 py-0.5 rounded-full text-xs font-medium text-stone-500 hover:text-teal-800 hover:bg-stone-100 transition inline-flex items-center gap-1">
+            ${gdIcon("link", "w-3.5 h-3.5")}<span>Copy link</span>
+          </button>
+        </div>
+        <div class="flex items-center gap-1 flex-wrap">
+          ${currentUser && isEventRow ? `
+            <button type="button" data-ev-id="${Number(item.id)}" data-ev-gid="${(item.groups && item.groups.length > 0) ? Number(item.groups[0].id) : ''}" data-ev-title="${escapeHtml(item.title || '')}" data-ev-date="${escapeHtml(item.event_date || '')}" onclick="openLogServiceHoursFromEventBtn(this)" class="sh-action-btn text-xs font-semibold text-teal-800 bg-[#f0f8f6] hover:bg-teal-100/70 border border-teal-200/80 px-2.5 py-0.5 rounded-full transition inline-flex items-center gap-1" title="Log volunteer service hours for this event">
+              ${gdIcon("clock", "w-3.5 h-3.5")}<span>Log hours</span>
+            </button>
+          ` : ""}
+          ${currentUser && Number(currentUser.id) !== Number(item.author_id) ? `
+            <button type="button" onclick="openReportModal('POST', ${item.id})" class="sh-action-btn text-xs font-medium text-stone-500 hover:text-amber-800 px-2 py-0.5 rounded-lg hover:bg-stone-100 transition inline-flex items-center gap-1" title="Report content">
+              ${gdIcon("flag", "w-3.5 h-3.5")}<span>Report</span>
+            </button>
+          ` : ""}
+          ${canDeleteItem ? `
+            <button type="button" id="btn-delete-item-${item.id}" onclick="deleteFeedItem(${item.id}, 'POST', ${(item.groups || []).length})" class="sh-action-btn text-xs font-medium text-stone-500 hover:text-red-700 px-2 py-0.5 rounded-lg hover:bg-red-50 transition inline-flex items-center gap-1" title="Delete Post">
+              ${gdIcon("trash", "w-3.5 h-3.5")}<span>Delete</span>
+            </button>
+          ` : ""}
+        </div>
+      </div>
+
+      <div id="comments-stream-box-${item.id}" class="${commentsBoxClass} mt-1 border-t border-stone-100">
+        ${commentsCount > 0 ? `<div class="divide-y divide-stone-100">${commentsHtml}</div>` : `<p class="text-xs text-stone-500 italic py-0.5">No replies yet. Leave a note below.</p>`}
+        <form onsubmit="handleCommentSubmit(event, ${item.id})" class="flex gap-2 pt-2">
+          <input type="text" placeholder="Add a reply..." required class="flex-1 px-3 py-2 rounded-lg border border-stone-300 font-normal text-sm bg-[#faf8f4] focus:bg-white focus:border-teal-700 transition">
+          <button type="submit" class="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold text-xs rounded-lg transition touch-target shrink-0">Reply</button>
+        </form>
+      </div>
+    `;
+
+    if (isEventRow) {
+      return `
+        <article id="feed-card-${item.id}" class="py-5 px-5 sm:px-6 ${cardClass} event-feed-row">
+          <div class="flex items-start gap-4">
+            <div class="w-14 shrink-0 rounded-lg border border-amber-800/25 bg-[#fdf8ef] text-center py-2 px-1 mt-0.5" aria-label="${escapeHtml(item.event_date || 'Community event')}">
+              ${parsedEvDate ? `
+                <div class="text-[10px] font-bold tracking-wider text-amber-800 leading-none">${parsedEvDate.month}</div>
+                <div class="font-heading text-2xl font-semibold text-stone-900 leading-tight mt-0.5">${parsedEvDate.day}</div>
+              ` : `
+                <div class="flex justify-center py-1 text-amber-700">${gdIcon("calendar", "w-5 h-5")}</div>
+              `}
+            </div>
+            <div class="flex-1 min-w-0 space-y-2">
+              <div class="space-y-1">
+                ${item.title ? `<h2 class="text-lg sm:text-xl font-semibold text-stone-900 tracking-tight leading-snug font-heading"><a href="${itemLink}" class="hover:text-teal-800 transition">${escapeHtml(item.title)}</a></h2>` : ""}
+                <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-stone-500">
+                  ${rawEventTime ? `<span class="font-semibold text-amber-900 inline-flex items-center gap-1">${gdIcon("clock", "w-3.5 h-3.5 text-amber-700")}<span>${escapeHtml(rawEventTime)}</span></span><span class="text-stone-300" aria-hidden="true">·</span>` : ""}
+                  <a href="/#/user/${item.author_id}" class="font-medium text-stone-700 hover:text-teal-800 hover:underline transition">${authorName}</a>
+                  ${categoryBadge}
+                  ${inlineSpacesMeta}
+                </div>
+              </div>
+              ${bodyAndMetaBlock}
+              ${unifiedBottomBar}
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    return `
+      <article id="feed-card-${item.id}" class="py-5 px-5 sm:px-6 ${cardClass} post-feed-row space-y-2">
+        <div class="space-y-1">
+          ${item.title ? `<h2 class="text-lg sm:text-xl font-semibold text-stone-900 tracking-tight leading-snug font-heading"><a href="${itemLink}" class="hover:text-teal-800 transition">${escapeHtml(item.title)}</a></h2>` : ""}
+          <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-stone-500">
+            <a href="/#/user/${item.author_id}" class="inline-flex items-center gap-1.5 font-medium text-stone-700 hover:text-teal-800 hover:underline transition">
+              ${renderMemberAvatar(item.author_avatar, item.author_name || "Anonymous", "w-5 h-5 text-[10px]")}
+              <span>${authorName}</span>
+            </a>
+            <span class="text-stone-300" aria-hidden="true">·</span>
+            <span>${renderFormattedTimeTag(item.created_at)}</span>
+            ${categoryBadge}
+            ${inlineSpacesMeta}
+          </div>
+        </div>
+        ${bodyAndMetaBlock}
+        ${unifiedBottomBar}
       </article>
     `;
   }
